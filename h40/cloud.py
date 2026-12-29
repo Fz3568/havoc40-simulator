@@ -30,7 +30,7 @@ def work(mode):
             o = dict(o); J = calib.jobs(spec['n'], maxt=o.pop('maxt', spec.get('maxt', 3600.)), seed=o.pop('seed', spec.get('seed', 1)), **o)
             for k, j in enumerate(J):
                 if (k + c) % n == i: j['tag'] = dict(j['tag'], config=c, k=k); todo.append(j)
-        out = batch.play(todo, budget=spec.get('budget', 900), on=lambda r: print('.', r.get('result') or 'ERR ' + r.get('error', '')[:300], '%.1f min' % (r.get('time', 0) / 60), '%.0f s' % r.get('wall', 0), flush=True))
+        out = batch.play(todo, budget=spec.get('budget', 700), on=lambda r: print('.', r.get('result') or 'ERR ' + r.get('error', '')[:300], '%.1f min' % (r.get('time', 0) / 60), '%.0f s' % r.get('wall', 0), flush=True))
         json.dump(out, open(paths.RESULTS + '/part_%d.json' % i, 'w')); print('shard %d: %d of %d missions in %.0f s' % (i, len(out), len(todo), time.time() - t))
     else:
         if spec.get('tests') or spec.get('diag'):

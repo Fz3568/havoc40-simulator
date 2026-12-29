@@ -83,6 +83,8 @@ function A.needy(u, reach)
 	end
 	return best, bs
 end
+local Notes = require("scripts/utilities/player_assist_notifications")      -- pop-ups for the screen
+for k, f in pairs(Notes) do if type(f) == "function" then Notes[k] = NOP end end
 require("scripts/extension_systems/weapon/actions/action_target_ally")._find_target = function (self)
 	self._action_module_target_finder_component.target_unit_1 = A.needy(self._player_unit, 9)
 end
