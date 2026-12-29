@@ -13,7 +13,7 @@ if sys.argv[1] == 'sum':
         n = C['dead ' + b] or 1; life = C['life ' + b] or 1; print('%-28s born %.2f a minute, died %.2f, lived %.0f s; far %.0f%% mid %.0f%% close %.0f%% unaware %.0f%%' % (b, C['born ' + b]/T, C['dead ' + b]/T, C['life ' + b]/n, *(100*C['%s %s' % (k, b)]/max(1, sum(C['%s %s' % (x, b)] for x in ('far', 'mid', 'close'))) for k in ('far', 'mid', 'close', 'sleep'))))
     sys.exit()
 from h40 import sim, calib
-LUA = '''FD={} local function c(k,v) FD[k]=(FD[k] or 0)+(v or 1) end
+LUA = '''FD={} M.probe_every=2 local function c(k,v) FD[k]=(FD[k] or 0)+(v or 1) end
 local SP=require("scripts/managers/pacing/specials_pacing/specials_pacing") local o=SP._check_disabler_override
 SP._check_disabler_override=function(s,t,id,slot) local b=s:_get_special_slot_breed_name(slot) local dis=b and require("scripts/settings/breed/breeds")[b].tags.disabler if dis and not slot.disabler_is_active then c("checked") end local r=o(s,t,id,slot) if r then c("swapped") end return r end
 local sp0=SP._spawn_special SP._spawn_special=function(s,slot,...) local b=s:_get_special_slot_breed_name(slot) local ok,a,q,sp=sp0(s,slot,...) c((ok and (q and "door " or "open ") or "fail ")..b) return ok,a,q,sp end

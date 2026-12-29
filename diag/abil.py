@@ -13,7 +13,7 @@ if sys.argv[1] == 'sum':
         t = C['min ' + k]; print('%-66s %8.2f %8.2f %8.2f %8.1f  %.0f' % (k, C['fire ' + k] / t, C['spent ' + k] / t, q(B[k]), t, 100 * C['ready ' + k] / max(1, C['look ' + k])))
     print('why nothing happened:', ', '.join('%s %d' % (k[4:], v) for k, v in C.most_common() if k.startswith('why '))); sys.exit()
 from h40 import sim, calib, community
-LUA = '''FD={} WHO={} local function c(k,v) FD[k]=(FD[k] or 0)+(v or 1) end
+LUA = '''FD={} WHO={} M.probe_every=2 local function c(k,v) FD[k]=(FD[k] or 0)+(v or 1) end
 local AE=require("scripts/extension_systems/ability/player_unit_ability_extension") local o=AE.consume_ability_usage_cost
 AE.consume_ability_usage_cost=function(s,ty,...) local u=s._unit if ty=="combat_ability" and WHO[u] then c("spent "..WHO[u]) if u.casting then u.casting.paid=true end u.last_paid=W.t end return o(s,ty,...) end
 local f=A.fire A.fire=function(u,plan,t) if plan.kind=="combat_ability" and WHO[u] then c("fire "..WHO[u]) u.fired_at=t end return f(u,plan,t) end
