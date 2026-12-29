@@ -57,6 +57,10 @@ end
 function A.role(u)
 	local best = { melee = 0, ranged = 0 }
 	if u.policy then for _, g in ipairs({ "melee", "ranged" }) do for _, r in ipairs(u.policy[g]) do local h = (r.class.near_horde or r.class.horde)[1] if h > best[g] then best[g] = h end end end end
+	-- how much of a marksman the build makes: what the gun does to a special against what the blade does to a horde, 0 to 1
+	local gs = 0
+	if u.policy then for _, r in ipairs(u.policy.ranged) do if r.class.special and r.class.special[1] > gs then gs = r.class.special[1] end end end
+	u.marksman = min(1, gs / max(1, best.melee))
 	return best.ranged > best.melee * 1.8 and "ranged" or "melee"
 end
 
@@ -173,7 +177,7 @@ local function focus(e, d) return FOCUS[e.breed.name] and max(0, min(1, (14 - d)
 local function pull(u, e, d)                                 -- how much an enemy asks to be dealt with now
 	local w = danger(e)
 	if u.old_targets then return w * w / (1 + d / 22) end
-	return w * w * exp(-d / (u.sk.reach * (u.role == "ranged" and 1.5 or 1))) * (1 + 2 * focus(e, d))
+	return w * w * exp(-d / (u.sk.reach * (1 + 1.6 * u.marksman))) * (1 + 2 * focus(e, d))
 end
 local function look(u, t)                                     -- one pass over the enemies: who is close, who is worth shooting
 	local px, py = u.pos.x, u.pos.y
@@ -325,7 +329,7 @@ local function decide(u, t)
 	if not u.nearest and u.best and (clip < 0.4 or hot > 0.6) then u.best = nil end      -- not with an empty gun
 	local tgt = u.best
 	if tgt and random() > sk.priority then tgt = u.nearest end
-	local far = tgt and not u.old_targets and E.dist(u, tgt) > 14 and (u.close >= 1 or u.nearest_d < 5)      -- with somebody at one's throat, what is far away waits
+	local far = tgt and not u.old_targets and E.dist(u, tgt) > 14 and (u.close >= 2 or u.marksman < 0.6 and (u.close >= 1 or u.nearest_d < 5))      -- with somebody at one's throat, what is far away waits
 	local urgent = tgt and not far and (danger(tgt) >= 5 and u.nearest_d > 2.4 and u.close <= 2 or tgt.kind == "bomber" and u.close <= 1)
 	if locked and not (urgent and u.close <= 1) then
 		local m = mix_near(u)

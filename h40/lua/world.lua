@@ -457,6 +457,7 @@ function W.new_mission(spec)
 	W.extman = { get_entities = function (_, n) return W.entities and W.entities[n] or EMPTY_TABLE end, system = function (_, n) return systems[n] end, latest_fixed_t = function () return W.t end, latest_fixed_frame = function () return floor(W.t / 0.05 + 0.5) end, has_system = function (_, n) return systems[n] ~= nil end, system_by_extension = function () return nil end }
 	state.extension = W.extman
 	setmetatable(systems, { __index = function (t, k) local s = null_system(nil, k) rawset(t, k, s) return s end })
+	systems.component_system = null_system({ get_units_from_component_name = function () return {} end }, "component_system")      -- ritualists look for their shields here
 	systems.perception_system = null_system({ is_untargetable = function () return false end })
 	systems.cinematic_scene_system = null_system({ intro_played = function () return true end })
 	systems.combat_vector_system = null_system({

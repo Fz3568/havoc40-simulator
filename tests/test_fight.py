@@ -66,6 +66,10 @@ def t_targets():
     a = P('{ "renegade_gunner", 25, 0 }, { "renegade_berzerker", 6, 1 }'); check('a rager at 6 m before a gunner at 25 m', a[0] == 'renegade_berzerker', str(a))
     a = P('{ "renegade_sniper", 32, 0 }'); check('a lone sniper is still a target', a[0] == 'renegade_sniper', str(a))
     a = P('{ "renegade_executor", 3.2, 0 }, { "chaos_newly_infected", 1.6, 0.8 }, { "chaos_newly_infected", 1.7, -0.8 }, { "chaos_newly_infected", 1.8, 1.2 }, { "chaos_newly_infected", 2, -1.3 }'); check('a mauler among groaners is struck first', a[1] == 'renegade_executor', str(a))
+def t_ritualist():
+    """ritualists asked for the list of ritual shields and got nothing, which ended the mission"""
+    rt, g = arena(); rt.execute(STEP); r = rt.eval('function() local e = FOE("cultist_ritualist", 12) e.bb.perception.aggro_state = "aggroed" STEP(4) return e.pos ~= nil end')()
+    check('a ritualist without a shield does not stop the mission', r)
 def t_pairs():
     """both builds of a comparison play the same missions with the same team-mates"""
     b = calib.jobs(1, 1)[0]['team'][0]; J = compare.jobs([b, dict(b, name='other')], 6, seed=3); A, B = J[::2], J[1::2]

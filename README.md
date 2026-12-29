@@ -36,6 +36,11 @@ but not simulated.
 | The player at the keyboard | **a model** (`h40/lua/agent.lua`): `SKILL` and `COORD` tables |
 | How often an enemy that could strike really does (`press` in `h40/sim.py`) | **fitted**, see below |
 
+**Whom the players go for** (rules from an experienced Havoc 40 player): whatever is closest comes first. Up close, ragers, maulers,
+crushers, trappers, mutants and poxbursters come before the horde around them and before far away specials and elites; with somebody at
+one's throat, anything beyond 14 m waits (for builds with a strong gun or staff: with two or more). Those builds also look further, because
+real Psykers and Veterans kill the most specials. Better players look a little further and pick the pressing target more often.
+
 ## How it was fitted, and how well it matches
 
 Real players: 300 rank-40 missions, 1,074 player runs over 5 minutes (community dump). Simulated: 189 missions of real community teams
@@ -91,7 +96,7 @@ curios came out clearly worse (8 points less of the mission, 5 minutes less surv
 on several machines at once and sends back one encrypted report, which is opened on your computer. Standard machines cost nothing for
 public repositories; keep runs to a sensible size all the same. Push changes first: the run uses the code that is on GitHub.
 
-    py -3.13 -E -m h40.cloud start '{"tests":true}' 1      # prints the number of the run
+    py -3.13 -E -m h40.cloud start '{"tests":true}' 5      # prints the number of the run
     py -3.13 -E -m h40.cloud wait <run>                    # prints its report
     py -3.13 -E -m h40.cloud fetch <run>                   # every part, for diag/
 
@@ -111,7 +116,7 @@ outside the repository. The workflow starts by hand only, and only its unlock an
 
 ## Tests
 
-    py -3.13 -E -m h40.cloud start '{"tests":true}' 1                 # tests/test_fight.py on GitHub
+    py -3.13 -E -m h40.cloud start '{"tests":true}' 5                 # tests/test_fight.py on GitHub, split over 5 machines
     py -3.13 -E tests/test_core.py [orders|spawner|builds|damage]     # local, 10-60 s each
 
 `tests/test_fight.py` guards the mistakes found while building this: enemies freezing 5-7 m away, suppressed shooters staying awake for
