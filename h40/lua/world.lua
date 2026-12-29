@@ -432,7 +432,8 @@ function W.new_mission(spec)
 	Managers.event = require("scripts/managers/event/event_manager"):new()
 	Managers.server_metrics = { add_annotation = NOP }
 	Managers.telemetry_events = null_system()
-	Managers.telemetry_reporters = null_system()
+	local reports = null_system(nil, "telemetry")
+	Managers.telemetry_reporters = null_system({ reporter = function () return reports end }, "telemetry_reporters")      -- placing a crate reports to it
 	Managers.world = { wwise_world = function () return "wwise" end, world = function () return "world" end }
 	Managers.package = { has_loaded = function () return true end, load = function () return 1 end, release = NOP, is_loading = function () return false end }
 	local pending = { is_pending = function () return false end, is_fulfilled = function () return true end, value = {} }

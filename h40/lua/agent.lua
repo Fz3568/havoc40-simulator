@@ -80,7 +80,7 @@ local HAND = {                                               -- abilities held l
 	psyker_shield = { "psyker_force_field", { { "place_force_field", .7 } } }, psyker_shield_dome = { "psyker_force_field_dome", { { "place_force_field", .7 } } }, dauntless_banner = { "dauntless_banner", { { "place_aim_start", .1 }, { "place_aim_end", 1 } } }, dauntless_beads = { "dauntless_prayer", { { "channel", 1.2 } } },
 	dauntless_whip = { "dauntless_whip", { { "ability_pressed", .8 }, { "ability_pressed", .3 }, { "ability_pressed", .8 } } }, missile_launcher = { "missile_launcher", { { "shoot_charge", 4 } } }, dauntless_syringe_p1_m1 = { "dauntless_syringe", { { "select_aim", .1 }, { "aim_start_close", .2 }, { "use_close", .5 } } },
 }
-HAND.transonic_claw_p1_m1 = { "cryptic_transonic_claw", { { "lunge_aim_end", 1.5 } } }      -- drawn like a weapon: aims by itself, strikes on letting go
+HAND.transonic_claw_p1_m1 = { "cryptic_transonic_claw", { { "lunge_aim_end", 1.2 } } }      -- drawn like a weapon: aims by itself, strikes on letting go
 A.HAND, A.PRESS = HAND, PRESS
 function A.ability_plan(u, kind, ab)
 	if not ab then return nil end
@@ -640,7 +640,7 @@ local function abilities(u, t)
 		if trouble >= need and (t >= u.ability_from or trouble >= need + 1.2) then      -- in real trouble it does come to mind
 			u.want_ability = u.want_ability or t + sk.ability_delay * -log(max(0.05, random())) * 0.7
 			if t >= u.want_ability and random() < sk.ability_sense then
-				u.want_ability = nil
+				u.want_ability, u.ability_from = nil, nil              -- with several charges the next one has to come to mind again
 				if u.nearest then u.target = u.nearest end
 				A.fire(u, c, t)
 				W.team_ability_t = t

@@ -19,7 +19,10 @@ def work(mode):
         if spec.get('diag'):
             mine = spec['jobs'][i::n]
             if mine:
-                q = subprocess.run([sys.executable, '-E', 'diag/' + spec['diag'], ','.join(map(str, mine)), str(spec.get('maxt', 200)), json.dumps(spec.get('cfg', {}))], capture_output=True, text=True); print(q.stdout + q.stderr[-1500:], flush=True)
+                q = subprocess.Popen([sys.executable, '-E', 'diag/' + spec['diag'], ','.join(map(str, mine)), str(spec.get('maxt', 200)), json.dumps(spec.get('cfg', {}))], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+                try: said = q.communicate(timeout=spec.get('budget', 900))[0]
+                except subprocess.TimeoutExpired: q.kill(); said = q.communicate()[0] + '\nstopped: out of time'
+                print(said, flush=True)
         if spec.get('compare'):
             from . import compare
             J = compare.jobs(spec['compare'], **{k: v for k, v in spec.items() if k not in ('compare', 'names')}); todo = [j for x, j in enumerate(J) if j['tag']['k'] % n == i]

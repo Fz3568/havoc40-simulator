@@ -1,6 +1,6 @@
 """Plays many missions in parallel worker processes. Each job: a team, an order, a seed, skills, coordination."""
 import json, os, sys, time, traceback
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures import ProcessPoolExecutor, wait, FIRST_COMPLETED
 from . import quiet
 WORKERS = int(os.environ.get('H40_WORKERS', 1))   # one at a time: the processor has to stay below 70 C (cool.py)
 _rt = None
@@ -29,8 +29,8 @@ def bench_all(builds, workers=WORKERS):
     if todo:
         with ProcessPoolExecutor(workers) as ex: errs = [e for e in ex.map(_bench, todo.values()) if e]
     return len(todo), errs
-def play(jobs, workers=WORKERS, budget=None, on=None):
-    """runs the jobs; with a budget (seconds) it stops handing out work when the time is up"""
+def play(jobs, workers=WORKERS, budget=None, on=None, grace=300):
+    """runs the jobs; with a budget (seconds) it stops handing out work when the time is up, and gives up on missions that never end `grace` later"""
     t0 = time.time(); out = []; it = iter(enumerate(jobs)); live = {}
     with ProcessPoolExecutor(workers) as ex:
         def feed():
@@ -38,9 +38,13 @@ def play(jobs, workers=WORKERS, budget=None, on=None):
             return False
         for _ in range(workers): feed()
         while live:
-            for f in as_completed(list(live)):
+            done, _ = wait(list(live), timeout=20, return_when=FIRST_COMPLETED)
+            for f in done:
                 live.pop(f); r = f.result(); out.append(r)
                 if on: on(r)
                 if budget is None or time.time() - t0 < budget: feed()
+            if budget is not None and live and time.time() - t0 > budget + grace:
+                for i in live.values(): r = dict(tag=jobs[i].get('tag'), error='never ended'); out.append(r); on and on(r)
+                for p in list(ex._processes.values()): p.kill()
                 break
     return out

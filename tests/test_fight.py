@@ -86,6 +86,16 @@ def t_abilities():
         for x in b: x['skill'] = 1.
         r = sim.run(sim.new(), b, j['order'], j['seed'], maxt=150.); n = [p['abilities'] / (r['time'] / 60) for p in r['players']]
         check('%s goes off, and not more often than it can' % name, sum(n) / 4 > 0.3 and max(n) < 9, 'uses a minute %s' % [round(x, 1) for x in n])
+def t_hang():
+    """one mission that never ended cost everything its machine had played"""
+    import multiprocessing
+    from h40 import batch
+    if multiprocessing.get_start_method() != 'fork': check('a mission that never ends is given up', True, 'only checked on GitHub'); return
+    def _job(j): time.sleep(j['s']); return dict(tag=j['tag'], result='won')
+    _job.__module__, _job.__qualname__ = 'h40.batch', '_job'; old, batch._job = batch._job, _job; t = time.time()
+    try: R = batch.play([dict(s=.1, tag=0), dict(s=600, tag=1), dict(s=.1, tag=2)], workers=2, budget=2, grace=1)
+    finally: batch._job = old
+    check('a mission that never ends is given up', len(R) == 3 and sum('error' in r for r in R) == 1 and time.time() - t < 60, str(R))
 def t_ritualist():
     """ritualists asked for the list of ritual shields and got nothing, which ended the mission"""
     rt, g = arena(); rt.execute(STEP); r = rt.eval('function() local e = FOE("cultist_ritualist", 12) e.bb.perception.aggro_state = "aggroed" STEP(4) return e.pos ~= nil end')()
