@@ -65,6 +65,10 @@ function A.role(u)
 	if u.policy then for _, r in ipairs(u.policy.ranged) do if r.class.special and r.class.special[1] > gs then gs = r.class.special[1] end end end
 	u.marksman = min(1, gs / max(1, best.melee))
 	u.crowd_value = max(best.melee, best.ranged)
+	-- how much the build is made for bosses: the best it does to one against the best it does to a horde. Its owner goes for them
+	local bv = 0
+	if u.policy then for _, g in ipairs({ "melee", "ranged" }) do for _, r in ipairs(u.policy[g]) do local c = r.class.monster if c then bv = max(bv, c[1] / (1 + 3.5 * (c[6] or 0))) end end end end
+	u.boss_pull = max(0.6, min(2.6, bv / max(1, u.crowd_value) / 1.2))
 	return (best.ranged > best.melee * 1.8 or u.marksman >= 0.6) and "ranged" or "melee"      -- a good rifle is played as a rifle, though a blade clears hordes faster
 end
 
@@ -213,11 +217,12 @@ local function at_mates(u, e)                                -- is this enemy on
 end
 local function by_duty(u, e, w)
 	local f = DUTY[u.duty]
-	if not f then return 1 end
 	local boss = e.breed.tags.monster or e.kind == "captain"
+	if not f then return boss and u.boss_pull or 1 end
 	local m = f[e.breed.name] or boss and f.boss or w <= 1 and f.lesser or f.other or 1
 	if (u.duty == "guard" or u.duty == "boss") and not boss and at_mates(u, e) then m = m * (u.duty == "guard" and 2 or 1.5) end
 	local r = u.co.roles
+	if boss then return (1 + (m - 1) * r) * u.boss_pull end
 	if u.caster and u.duty == "horde" and r < 0.4 then r = 0.4 end      -- staffs are crowd weapons in any group: real Psykers put 41% of their damage into the horde
 	return 1 + (m - 1) * r
 end
@@ -241,6 +246,7 @@ local function look(u, t)                                     -- one pass over t
 	local pack, elites, asleep = 0, 0, 0
 	local hazard, gunner
 	local gd, crowd = 1e9, 0
+	local boss, bd = nil, 18
 	local sb, sbs = nil, 0                                   -- best sleeping target, for opening a fight
 	for i = 1, #W.enemies do
 		local e = W.enemies[i]
@@ -254,6 +260,7 @@ local function look(u, t)                                     -- one pass over t
 				if awake and (e.gun or e.kind == "flamer" or e.kind == "grenadier" or e.kind == "netgunner") and d < 40 and d < gd then gunner, gd = e, d end
 				if awake and not e.gun and d < 9 and not e.breed.tags.special then crowd = crowd + 1 end
 				if awake and seen and e.kind == "bomber" and d < 7 then hazard = e end
+				if awake and seen and d < bd and (e.breed.tags.monster or e.kind == "captain") then boss, bd = e, d end
 				if awake and seen and d < nd and e.kind ~= "bomber" then nearest, nd = e, d end
 				if d < 6.5 and awake then
 					n = n + 1
@@ -287,6 +294,7 @@ local function look(u, t)                                     -- one pass over t
 		if not W.opening_t or t - W.opening_t > 12 then W.opening_t = t + 0.6 + random() end
 		if t >= W.opening_t then best, bs, pack, elites = sb, sbs, pack + asleep, elites end
 	end
+	u.boss, u.boss_d = boss, bd
 	u.asleep, u.hazard, u.gunner, u.gunner_d, u.crowd = asleep, hazard, gunner, gd, crowd
 	for i = n + 1, u.nnear do near[i] = nil end
 	u.nnear, u.close, u.press = n, close, press
@@ -359,6 +367,7 @@ local function melee_target(u)                                -- faces where the
 			local s = 1 + (danger(e) - 1) * 0.6 * u.sk.priority + (u.old_targets and 0 or 2.5 * u.sk.priority * focus(e, d)) + (e.attack and e.attack.target == u and 0.6 or 0) + (d < 2.6 and 1.5 or 0) - (e.staggered_until and 0.2 or 0)
 			local ex, ey = e.pos.x - u.pos.x, e.pos.y - u.pos.y
 			for j = 1, u.nnear do local o = u.near[j] if o ~= e and o.d_tmp < 3 then local dot = (ex * (o.pos.x - u.pos.x) + ey * (o.pos.y - u.pos.y)) / max(0.3, d * o.d_tmp) if dot > 0.6 then s = s + 0.35 end end end
+			if (e.breed.tags.monster or e.kind == "captain") then s = s + 1.5 * (u.boss_pull - 1) end
 			if u.duty == "boss" and (e.breed.tags.monster or e.kind == "captain") then s = s + 2 * u.co.roles
 			elseif (u.duty == "guard" or u.duty == "boss") and e.attack and e.attack.target ~= u then s = s + 1.2 * u.co.roles end
 			if e == u.target then s = s + 0.6 end
@@ -503,11 +512,15 @@ local function press_attack(u, t)
 	end
 	if melee and u.power_up and t >= u.power_up then
 		u.power_up = nil
-		if row.loop[1] == "special_action" and u.seq_i == 1 and u.close <= 4 and not u.blocking then u.input:press("weapon_action", "special_action", "special_action") u.pressed_at, u.seq_i = t, 2 return end
+		if row.loop[1] == "special_action" and u.seq_i == 1 and u.close <= 4 and not u.blocking and not B.powered(u, "special_action") then u.input:press("weapon_action", "special_action", "special_action") u.pressed_at, u.seq_i = t, 2 return end
 	end
 	if t < u.next_attack or melee and t < (u.rest_until or 0) and not u.rescue_target then return end
 	local tok
 	if u.pre_i <= #row.prefix then tok = row.prefix[u.pre_i] else tok = row.loop[u.seq_i] end
+	if B.powered(u, tok) then
+		if u.pre_i <= #row.prefix then u.pre_i = u.pre_i + 1 else u.seq_i = u.seq_i % #row.loop + 1 end
+		if u.pre_i <= #row.prefix then tok = row.prefix[u.pre_i] else tok = row.loop[u.seq_i] end
+	end
 	if tok:sub(1, 1) == "~" and not B.waited(u, tok, t - (u.pressed_at or t)) then return end
 	if u.pre_i <= #row.prefix then u.pre_i = u.pre_i + 1
 	else
@@ -763,6 +776,8 @@ local function move(u, t, dt)
 			local e = u.nearest
 			if u.tough:current_toughness_percent() > 0.2 or e.gun then step(u, e.pos.x, e.pos.y, v, dt, 1.9) end
 		end
+		-- somebody built for bosses walks over to one
+		if u.boss and HEALTH_ALIVE[u.boss] and u.boss_pull >= 1.5 and u.role == "melee" and u.boss_d > 2.6 and u.close <= 2 and tp > 0.35 and not W.anchor.fall_back then step(u, u.boss.pos.x, u.boss.pos.y, v, dt, 2.2) end
 		-- shooters left standing are run down: melee fighters go all the way, the others to a sure distance
 		local hunting
 		if u.gunner and HEALTH_ALIVE[u.gunner] and (u.crowd or 0) <= 3 and u.close == 0 and not u.in_cover and not W.anchor.fall_back and u.health:current_health_percent() > 0.3 and u.tough:current_toughness_percent() > 0.35 then

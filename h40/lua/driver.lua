@@ -66,6 +66,7 @@ SETMOD("scripts/extension_systems/weapon/actions/utilities/sweep_spline_exported
 PhysicsWorld.start_reusing_sweep_tables, PhysicsWorld.stop_reusing_sweep_tables = NOP, NOP
 local Sweep = require("scripts/extension_systems/weapon/actions/action_sweep")
 -- half-angle and reach of a swing, from its animation name and the weapon's own range modifier
+D.SWEEP_REACH = 2.7                                          -- metres from the body to the tip of an ordinary weapon at full stretch
 local shape_of = {}
 local function swing_shape(a)
 	local s = shape_of[a]
@@ -73,7 +74,7 @@ local function swing_shape(a)
 	local n = (a.anim_event or "") .. " " .. (a.anim_event_3p or "")
 	local half
 	if n:find("stab") or n:find("poke") then half = 14 elseif n:find("diagonal") then half = 50 elseif n:find("down") or n:find("up") then half = 24 elseif n:find("left") or n:find("right") then half = 65 else half = 40 end
-	s = { half = half * pi / 180, reach = 2.7 * (a.range_mod or 1), dir = n:find("left") and 1 or -1 }
+	s = { half = half * pi / 180, reach = a.range_mod or 1, dir = n:find("left") and 1 or -1 }
 	shape_of[a] = s
 	return s
 end
@@ -84,7 +85,7 @@ local function sweep_hits(self, a)
 	local s = swing_shape(a)
 	local out, n = {}, 0
 	local px, py, fx, fy = u.pos.x, u.pos.y, u.face_x or 1, u.face_y or 0
-	local reach = s.reach
+	local reach = s.reach * (W.cfg.sweep_reach or D.SWEEP_REACH)
 	local aim = u.target
 	for i = 1, #W.enemies do
 		local e = W.enemies[i]

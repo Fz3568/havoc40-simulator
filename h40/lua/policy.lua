@@ -82,6 +82,8 @@ local function place(spec, k, u)
 	return e
 end
 -- runs one repeated sequence for `secs`; returns damage/s, kills/s, staggers/s per enemy, ammunition used/s
+-- a power mode that is already on is not pressed again: with weapons that keep it on, that would switch it off
+function B.powered(u, tok) return tok == "special_action" and u.slot == "slot_primary" and u.ud:read_component("slot_primary").special_active and true or false end
 function B.try(u, slot, prefix, loop, spec, secs)
 	clear_field()
 	W.dt = 0.05
@@ -139,6 +141,10 @@ function B.try(u, slot, prefix, loop, spec, secs)
 		elseif not u.input.q.weapon_action then
 			local tok
 			if pre <= #prefix then tok = prefix[pre] else tok = loop[k] end
+			if B.powered(u, tok) then
+				if pre <= #prefix then pre = pre + 1 else k = k % #loop + 1 end
+				if pre <= #prefix then tok = prefix[pre] else tok = loop[k] end
+			end
 			if tok:sub(1, 1) == "~" and not B.waited(u, tok, t - since) then tok = nil
 			else
 				if pre <= #prefix then pre = pre + 1 else k = k % #loop + 1 end
