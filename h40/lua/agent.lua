@@ -441,7 +441,7 @@ local function decide(u, t)
 		end
 	end
 	-- a horde walking up is what a flamer is carried for
-	if u.role == "melee" and u.crowd_gun and not u.caster and (u.crowd or 0) >= 6 and u.close <= 1 and u.nearest and u.nearest_d > 1.8 and u.nearest_d < 9 and ammo > 0.35 and clip > 0 and hot < 0.8 and not u.in_cover then
+	if u.role == "melee" and u.crowd_gun and not u.caster and (u.crowd or 0) >= 6 and u.close <= 1 and u.nearest and u.nearest_d > 1.8 and u.nearest_d < 9 and ammo > 0.6 and clip > 0 and hot < 0.8 and not u.in_cover then
 		for k in pairs(mix) do mix[k] = nil end
 		mix.horde = 1
 		local row = best_row(u, "ranged", mix, u.nearest_d < 4)
@@ -717,7 +717,8 @@ local function abilities(u, t)
 	local b = u.blitz
 	if b and t >= u.blitz_at and A.ready(u, b) and not u.in_cover and not (shot_at and b.steps and random() < sk.ability_sense) then
 		local tg
-		if b.use == "crowd" or b.use == "cover" then if u.pack >= 7 or u.elites >= 2 or trouble > 1.6 then tg = A.cluster(u) end
+		if b.use == "crowd" then if u.pack >= 14 or u.elites >= 4 or trouble > 1.6 then tg = A.cluster(u) end      -- kept for a real crowd: seven of them is an ordinary moment at rank 40
+		elseif b.use == "cover" then if u.pack >= 7 or u.elites >= 2 or trouble > 1.6 then tg = A.cluster(u) end
 		elseif (b.use == "armour" or b.use == "elite") and u.pack < 14 then for i = 1, #W.enemies do local e = W.enemies[i] if HEALTH_ALIVE[e] and (e.bb.perception.aggro_state == "aggroed" or u.nearest_d > 14) then local cl = class_of(e.breed) if (cl == "carapace" or cl == "monster" or (b.use == "elite" and e.breed.tags.elite)) and E.dist(u, e) < 20 and W.visible_between(u.pos.x, e.pos.x) then tg = e break end end end
 		elseif b.use == "special" then if u.best and danger(u.best) >= 5 and E.dist(u, u.best) < 28 then tg = u.best end
 		elseif b.use == "defend" then if trouble > 1.2 then tg = u.nearest end end
