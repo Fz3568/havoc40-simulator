@@ -398,7 +398,11 @@ local function decide(u, t)
 	local far = tgt and not u.old_targets and E.dist(u, tgt) > 14 and (u.close >= 2 or u.marksman < 0.6 and (u.close >= 1 or u.nearest_d < 5))      -- with somebody at one's throat, what is far away waits
 	local urgent = tgt and not far and (danger(tgt) >= 5 and u.nearest_d > 2.4 and u.close <= 2 or tgt.kind == "bomber" and u.close <= 1)
 	-- a staff's owner who runs hot lets the peril out and goes on casting; drawing a sword is for the very worst
-	if u.caster and hot > 0.8 and u.close <= 4 and u.slot == "slot_secondary" then u.vent = true return end
+	if u.caster and hot > 0.8 and u.close <= 4 and not u.reloading then
+		if u.slot ~= "slot_secondary" then P.wield(u, "slot_secondary", t) u.row = nil end
+		u.vent = true
+		return
+	end
 	if locked and not (urgent and u.close <= 1) then
 		local m = mix_near(u)
 		local row, v = best_row(u, "melee", m, true)
@@ -408,7 +412,7 @@ local function decide(u, t)
 			local cost = (rr.class.near_horde or rr.class.horde)[4]
 			local scarce = cost > 0.01 and (0.45 + 0.45 * ammo) or 0.85
 			local drawn = u.slot == "slot_secondary" and t < (u.swap_ok or 0) and u.close <= 3      -- just drawn: it is used before it goes away again
-			if drawn or u.caster and rv > v * 0.6 or rv * scarce * (u.role == "ranged" and 1 or 0.8) > v * 1.15 then use(u, "slot_secondary", rr, mt or tgt, t) return end
+			if drawn or u.caster or rv * scarce * (u.role == "ranged" and 1 or 0.8) > v * 1.15 then use(u, "slot_secondary", rr, mt or tgt, t) return end
 		end
 		if row and mt then
 			if u.slot == "slot_primary" and u.row and random() < sk.sloppy * 0.3 then return end
