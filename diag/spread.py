@@ -10,8 +10,8 @@ num = lambda x: isinstance(x, (int, float)); K = (('health lost', 'damage_taken'
 R = [r for f in glob.glob(sys.argv[1] + '/**/part_*.json', recursive=True) for r in json.load(open(f)) if 'error' not in r and r['time'] > 300]
 for name, a, b, eps in K:
     real = parts([[math.log(p[b] / m['duration_s'] * 60 + eps) for p in m['players'] if num(p.get(b))] for m in community.havoc40(300)]); line = '%-12s real: inside %.2f between %.2f (%d teams)' % (name, *real)
-    for c in sorted({r['tag']['config'] for r in R}): line += '  |  setting %d: inside %.2f between %.2f (%d)' % (c, *parts([[math.log(p[a] / r['time'] * 60 + eps) for p in r['players']] for r in R if r['tag']['config'] == c]))
+    for c in sorted({r['tag']['config'] for r in R}): line += '  |  setting %d: inside %.2f between %.2f (%d)' % (c, *parts([[math.log(max(0, p[a]) / r['time'] * 60 + eps) for p in r['players']] for r in R if r['tag']['config'] == c]))
     print(line)
 for c in sorted({r['tag']['config'] for r in R}):
-    P = [(z, math.log(p['damage_taken'] / r['time'] * 60 + 2)) for r in R if r['tag']['config'] == c for p, z in zip(r['players'], r['tag']['skill'])]; n = len(P); mx = sum(x for x, _ in P) / n; my = sum(y for _, y in P) / n
+    P = [(z, math.log(max(0, p['damage_taken']) / r['time'] * 60 + 2)) for r in R if r['tag']['config'] == c for p, z in zip(r['players'], r['tag']['skill'])]; n = len(P); mx = sum(x for x, _ in P) / n; my = sum(y for _, y in P) / n
     print('setting %d: one point of skill changes health lost by a factor of %.2f' % (c, math.exp(sum((x - mx) * (y - my) for x, y in P) / sum((x - mx) ** 2 for x, _ in P))))
