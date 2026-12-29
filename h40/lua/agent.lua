@@ -65,6 +65,7 @@ function A.role(u)
 	if u.policy then for _, r in ipairs(u.policy.ranged) do if r.class.special and r.class.special[1] > gs then gs = r.class.special[1] end end end
 	u.marksman = min(1, gs / max(1, best.melee))
 	u.crowd_value = max(best.melee, best.ranged)
+	u.crowd_staff = u.build.ranged and u.build.ranged.template:find("forcestaff") and best.ranged >= gs
 	u.crowd_gun = best.ranged >= 0.8 * best.melee                -- flamers and the like: drawn for a horde on its way, not only for single targets
 	-- what gun and blade do to a boss
 	local function against(g, cls) local v = 0 if u.policy then for _, r in ipairs(u.policy[g]) do local c = r.class[cls] if c then v = max(v, c[1] / (1 + 3.5 * (c[6] or 0))) end end end return v end
@@ -227,7 +228,7 @@ local function by_duty(u, e, w)
 	if (u.duty == "guard" or u.duty == "boss") and not boss and at_mates(u, e) then m = m * (u.duty == "guard" and 2 or 1.5) end
 	local r = u.co.roles
 	if boss then return (1 + (m - 1) * r) * u.boss_pull end
-	if u.caster and u.duty == "horde" and r < 0.4 then r = 0.4 end      -- staffs are crowd weapons in any group: real Psykers put 41% of their damage into the horde
+	if u.crowd_staff and u.duty == "horde" and r < 0.4 then r = 0.4 end      -- most staffs are crowd weapons in any group: real Psykers put 41% of their damage into the horde. The lightning staff reaches one or two and is for elites
 	return 1 + (m - 1) * r
 end
 local BLAST = 6.5                                            -- a burster's explosion reaches 6 m
