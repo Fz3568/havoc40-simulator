@@ -61,53 +61,56 @@ with random skill and coordination, 2026-12-29 (`diag/fit.py`, `diag/validate.py
 
 Fitted by hand on totals only: how often enemies get a blow in (`press`: trash, elites, bosses, guns, hazards, grabs), walking speeds,
 the share of packs a group walks past (`bypass`), station places, the strength of the two dials (`diag/spread.py`), how long an ability
-lies ready, the rhythm of melee (bursts and breathers), how far a swing reaches (`D.SWEEP_REACH`) and the
+lies ready, the rhythm of melee (bursts and breathers), how far a swing reaches (`D.SWEEP_REACH`), the share of
+ammunition packs found (`ammo_found`, 28 a won run) and the
 typical player's dodge and reaction values. **No number was fitted for a class, weapon or talent.** Where a weapon was off, the reason
 was looked for and written as a habit that holds for everybody (staff users keep to their staff, scarce ammunition is saved for bosses
-and elites, flamers are drawn for hordes, a build made for bosses goes for the boss, a power mode that is on is not pressed again).
+and elites, flamers are drawn for hordes, a build made for bosses goes for the boss, area grenades wait for a real
+crowd, a power mode that is on is not pressed again).
 
 | per player and minute | sim | real |
 |---|---|---|
-| damage, bosses included (thousand), 10/25/50/75/90% of players | 20 / 26 / 33 / 46 / 62 | 16 / 25 / 35 / 46 / 60 |
-| melee damage, same | 2 / 7 / 13 / 19 / 26 | 0 / 2 / 12 / 20 / 28 |
-| ranged damage, same | 0.8 / 2 / 4 / 11 / 22 | 0.1 / 1 / 4 / 13 / 25 |
-| kills, same | 10 / 14 / 19 / 28 / 42 | 8 / 12 / 19 / 27 / 39 |
-| health lost, same | 6 / 11 / 17 / 26 / 38 | 10 / 15 / 23 / 35 / 52 |
-| caught by mutant / hound / trapper | 0.08 / 0.06 / 0.04 | 0.12 / 0.04 / 0.03 |
-| downs from bullets / elite melee / horde / bosses / fire | 35 / 23 / 12 / 13 / 7% | 36 / 25 / 15 / 13 / 8% |
+| damage, bosses included (thousand), 10/25/50/75/90% of players | 19 / 26 / 34 / 48 / 62 | 16 / 25 / 35 / 46 / 60 |
+| melee damage, same | 1 / 7 / 12 / 18 / 24 | 0 / 2 / 12 / 20 / 28 |
+| ranged damage, same | 0.7 / 2 / 5 / 13 / 23 | 0.1 / 1 / 4 / 13 / 25 |
+| kills, same | 11 / 15 / 20 / 30 / 40 | 8 / 12 / 19 / 27 / 39 |
+| health lost, same | 8 / 13 / 19 / 29 / 45 | 10 / 15 / 23 / 35 / 52 |
+| caught by mutant / hound / trapper | 0.10 / 0.06 / 0.04 | 0.12 / 0.04 / 0.03 |
+| downs from bullets / elite melee / horde / bosses / fire | 38 / 24 / 12 / 10 / 7% | 36 / 25 / 15 / 13 / 8% |
 
 | whole missions | sim | real |
 |---|---|---|
-| enemies killed in a won run | 3,495 | 3,407 |
-| of these trash / elites / specials | 2,578 / 550 / 364 | 2,520 / 555 / 356 |
-| minutes a won run takes | 36 | 33 |
-| minutes until a lost run ends (runs over 5 min) | 14.4 | 13.6 |
-| **runs won (runs over 5 min)** | **32%** | **33%** |
+| enemies killed in a won run | 3,379 | 3,407 |
+| of these trash / elites / specials | 2,536 / 547 / 324 | 2,520 / 555 / 356 |
+| minutes a won run takes | 37 | 33 |
+| minutes until a lost run ends (runs over 5 min) | 12.1 | 13.6 |
+| **runs won (runs over 5 min)** | **31%** | **33%** |
 
 How well differences between groups come out (r = correlation with the real medians, 1 = perfect):
 
-| | 8 classes | 34 class + melee weapon | 29 class + ranged weapon |
+| | 8 classes | 37 class + melee weapon | 29 class + ranged weapon |
 |---|---|---|---|
-| all damage | 0.93 | 0.71 | 0.62 |
-| melee damage | 0.94 | 0.83 | 0.77 |
-| ranged damage | 0.98 | 0.82 | 0.88 |
-| kills | 0.95 | 0.72 | 0.70 |
-| elite kills | 0.88 | 0.65 | 0.64 |
-| special kills | 0.41 | 0.30 | 0.26 |
-| health lost | 0.48 | 0.22 | 0.25 |
+| all damage | 0.85 | 0.77 | 0.59 |
+| melee damage | 0.93 | 0.80 | 0.81 |
+| ranged damage | 0.97 | 0.83 | 0.85 |
+| kills | 0.90 | 0.81 | 0.68 |
+| elite kills | 0.87 | 0.80 | 0.67 |
+| special kills | 0.64 | 0.32 | 0.49 |
+| health lost | 0.70 | 0.48 | 0.38 |
+
+These move by about 0.1 from one batch of 120 missions to the next.
 
 **Mind the definitions in the uploads:** `total_damage` leaves bosses out, `melee_damage` and `ranged_damage` include them. Always compare
 with `all_damage` (added when the data is loaded).
 
 ## Limits
 
-- **It cannot tell real winning teams from losing ones by their builds** (about 50%, a coin flip). Skill matters more, and the real
+- **It cannot tell real winning teams from losing ones by their builds** (48 to 61% over five batches, 50% is a coin flip). Skill matters more, and the real
   players' skill is unknown. Use it to compare builds in the same seat, not to predict who wins.
-- Classes miss real damage by 10% on average: Arbites +17%, Ogryn +12%, Skitarius +11%, Sister -6%, Veteran -8%, Psyker -9%, Zealot -12%,
-  Hive Scum -16%. Comparisons inside one class are safer than across classes.
-- Weapons furthest off (`diag/weapfit.py`): **lightning staff -38%** (cause not found: one cast reaches two enemies by the game's own rules,
-  yet real owners clear hordes with it), Sister's sword and shield -47% (few runs), thunder hammer -23%; Ogryn's rumbler, gauntlet, power
-  maul and slab shield +25 to +32%.
+- Classes miss real damage by 10 to 20% on average, depending on the batch. In the last one: Ogryn +17%, Veteran +12%, Skitarius +11%,
+  Arbites +6%, Psyker -5%, Sister -15%, Hive Scum -18%, Zealot -23%. Comparisons inside one class are safer than across classes.
+- Weapons furthest off (`diag/weapfit.py`): **thunder hammer about -40%** (its owners hunt bosses far better than the simulated ones),
+  lightning staff -27 to -42%, flamers and needle pistol about -20%; Ogryn's grenade launchers +30 to +75% and shields about +40%.
 - **Survival by class and weapon is only roughly right**; do not rank builds by health lost alone.
 - **The coordination dial is an assumption.** Nothing in the data says how good real groups at +2 are. Team roles alone made no
   measurable difference (45 missions: 81% against 83% of the map).
