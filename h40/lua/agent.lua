@@ -296,6 +296,7 @@ end
 
 ---------------------------------------------------------------- choosing attacks from the bench table
 local function value(row, cls) local c = row.class[cls] or row.class.horde return c end
+local function lasting(c) local h = c[6] or 0 return h > 0.02 and 1 / (1 + 3.5 * h) or 1 end      -- share of the time left for firing once venting is counted: about 2.6 s for every three quarters of the bar
 local function best_row(u, group, mix, near)
 	local list = u.policy and u.policy[group]
 	if not list or #list == 0 then return nil, 0 end
@@ -305,7 +306,7 @@ local function best_row(u, group, mix, near)
 		local v = 0
 		for cls, n in pairs(mix) do
 			local c = value(list[i], near and group == "ranged" and "near_" .. cls or cls)
-			if c then v = v + n * (c[1] + (cls == "horde" and c[3] * 400 or c[3] * 150) * hold) end
+			if c then v = v + n * (c[1] * lasting(c) + (cls == "horde" and c[3] * 400 or c[3] * 150) * hold) end
 		end
 		if v > bv then br, bv = list[i], v end
 	end
@@ -500,6 +501,10 @@ local function press_attack(u, t)
 		if t - (u.pressed_at or 0) > 1.7 then q.weapon_action = nil u.seq_i, u.pre_i = 1, 1 end
 		return
 	end
+	if melee and u.power_up and t >= u.power_up then
+		u.power_up = nil
+		if row.loop[1] == "special_action" and u.seq_i == 1 and u.close <= 4 and not u.blocking then u.input:press("weapon_action", "special_action", "special_action") u.pressed_at, u.seq_i = t, 2 return end
+	end
 	if t < u.next_attack or melee and t < (u.rest_until or 0) and not u.rescue_target then return end
 	local tok
 	if u.pre_i <= #row.prefix then tok = row.prefix[u.pre_i] else tok = row.loop[u.seq_i] end
@@ -513,7 +518,11 @@ local function press_attack(u, t)
 	u.pressed_at = t
 	if melee and (tok:find("light_attack") or tok:find("heavy_attack")) then
 		u.burst = (u.burst or u.sk.burst * (0.4 - log(max(0.05, random())) * 0.6)) - 1
-		if u.burst <= 0 then u.burst, u.rest_until = nil, t + 0.6 - log(max(0.03, random())) * u.sk.rest u.seq_i, u.pre_i = 1, 1 end
+		if u.burst <= 0 then
+			u.burst, u.rest_until = nil, t + 0.6 - log(max(0.03, random())) * u.sk.rest
+			u.seq_i, u.pre_i = 1, 1
+			u.power_up = #row.prefix == 0 and row.loop[1] == "special_action" and t + 0.35 or nil      -- the breather is when a weapon gets powered up
+		end
 	end
 	if tok:find("attack") then u.stat.swings = u.stat.swings + 1 end
 end
