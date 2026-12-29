@@ -387,6 +387,8 @@ local function decide(u, t)
 	if tgt and random() > sk.priority then tgt = u.nearest end
 	local far = tgt and not u.old_targets and E.dist(u, tgt) > 14 and (u.close >= 2 or u.marksman < 0.6 and (u.close >= 1 or u.nearest_d < 5))      -- with somebody at one's throat, what is far away waits
 	local urgent = tgt and not far and (danger(tgt) >= 5 and u.nearest_d > 2.4 and u.close <= 2 or tgt.kind == "bomber" and u.close <= 1)
+	-- a staff's owner who runs hot lets the peril out and goes on casting; drawing a sword is for the very worst
+	if u.caster and hot > 0.8 and u.close <= 4 and u.slot == "slot_secondary" then u.vent = true return end
 	if locked and not (urgent and u.close <= 1) then
 		local m = mix_near(u)
 		local row, v = best_row(u, "melee", m, true)
@@ -395,7 +397,8 @@ local function decide(u, t)
 			-- a gun in a melee gives up blocking and pushing; scarce ammunition is worth more than its damage
 			local cost = (rr.class.near_horde or rr.class.horde)[4]
 			local scarce = cost > 0.01 and (0.45 + 0.45 * ammo) or 0.85
-			if u.caster and rv > v * 0.6 or rv * scarce * (u.role == "ranged" and 1 or 0.8) > v * 1.15 then use(u, "slot_secondary", rr, mt or tgt, t) return end
+			local drawn = u.slot == "slot_secondary" and t < (u.swap_ok or 0) and u.close <= 3      -- just drawn: it is used before it goes away again
+			if drawn or u.caster and rv > v * 0.6 or rv * scarce * (u.role == "ranged" and 1 or 0.8) > v * 1.15 then use(u, "slot_secondary", rr, mt or tgt, t) return end
 		end
 		if row and mt then
 			if u.slot == "slot_primary" and u.row and random() < sk.sloppy * 0.3 then return end
@@ -407,7 +410,7 @@ local function decide(u, t)
 		end
 	end
 	-- blade fighters draw the gun for what matters or while nothing is near, not for every rifleman
-	if tgt and u.role == "melee" and not u.caster and u.slot ~= "slot_secondary" and danger(tgt) < 5 and u.nearest_d < 11 then tgt = nil end
+	if tgt and u.role == "melee" and not u.caster and u.slot ~= "slot_secondary" and (danger(tgt) < 5 and u.nearest_d < 11 or u.nearest_d < 5 and (u.crowd or 0) >= 3) then tgt = nil end
 	if tgt and u.role == "melee" and not u.caster and clip <= 0.05 and u.nearest_d < 11 then tgt = nil end      -- no reloading in the thick of it
 	if tgt and not u.in_cover then
 		local d = E.dist(u, tgt)
@@ -481,7 +484,7 @@ local function press_attack(u, t)
 			return
 		end
 		if u.vent then
-			if heat(u) < 0.12 or u.close >= 2 then u.vent = nil q.weapon_action = nil if u.input.last == "vent" then u.input:press("weapon_action", "vent_release", "vent_release") end return end
+			if heat(u) < (u.caster and u.close >= 1 and 0.4 or 0.12) or u.close >= (u.caster and 5 or 2) then u.vent = nil q.weapon_action = nil if u.input.last == "vent" then u.input:press("weapon_action", "vent_release", "vent_release") end return end
 			if not q.weapon_action and not u.ud:read_component("weapon_action").current_action_name:find("vent") then u.input:press("weapon_action", "vent", "vent") end
 			return
 		end
