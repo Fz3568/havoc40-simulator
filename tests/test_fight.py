@@ -66,6 +66,16 @@ def t_targets():
     a = P('{ "renegade_gunner", 25, 0 }, { "renegade_berzerker", 6, 1 }'); check('a rager at 6 m before a gunner at 25 m', a[0] == 'renegade_berzerker', str(a))
     a = P('{ "renegade_sniper", 32, 0 }'); check('a lone sniper is still a target', a[0] == 'renegade_sniper', str(a))
     a = P('{ "renegade_executor", 3.2, 0 }, { "chaos_newly_infected", 1.6, 0.8 }, { "chaos_newly_infected", 1.7, -0.8 }, { "chaos_newly_infected", 1.8, 1.2 }, { "chaos_newly_infected", 2, -1.3 }'); check('a mauler among groaners is struck first', a[1] == 'renegade_executor', str(a))
+def t_roles():
+    """in a drilled group the vet leaves a burster alone while its blast would hit a mate and prefers trappers to mutants, the psyker takes the horde, the boss hunter the boss"""
+    rt, g = arena(); rt.execute(STEP); rt.execute('''function ROLE(duty, r, near, ...) for i = #W.enemies, 1, -1 do W.kill(W.enemies[i]) end W.sweep() local u = W.players[1] for _, f in ipairs({ ... }) do local e = FOE(f[1], f[2], f[3]) e.bb.perception.aggro_state = "aggroed" end
+      local p = W.players[2] p.gone = nil p.pos.x, p.pos.y = near and 72 or 60, near and 2 or 12 u.duty, u.co.roles = duty, r A.look(u, W.t) local b = u.best p.gone = true u.duty, u.co.roles = nil, 0.1 return b and b.breed.name or "none" end''')
+    P = lambda s: rt.eval('function() return ROLE(%s) end' % s)()
+    B = '{ "chaos_poxwalker_bomber", 12, 0 }, { "renegade_rifleman", 13, 1 }'
+    a, b, c = P('"sniper", 1, true, ' + B), P('"sniper", 1, false, ' + B), P('"boss", 0, true, ' + B); check('the vet shoots a burster only clear of the team', (a, b, c) == ('renegade_rifleman', 'chaos_poxwalker_bomber', 'chaos_poxwalker_bomber'), str((a, b, c)))
+    M = '{ "cultist_mutant", 9, 0 }, { "renegade_gunner", 16, 1 }'; a, b = P('"sniper", 1, false, ' + M), P('"sniper", 0, false, ' + M); check('the vet leaves the mutant for the gunner, others do not', (a, b) == ('renegade_gunner', 'cultist_mutant'), str((a, b)))
+    H = '{ "chaos_newly_infected", 6, 0 }, { "renegade_gunner", 18, 1 }'; a, b = P('"horde", 1, false, ' + H), P('"horde", 0, false, ' + H); check('the psyker thins the horde', (a, b) == ('chaos_newly_infected', 'renegade_gunner'), str((a, b)))
+    K = '{ "chaos_plague_ogryn", 12, 0 }, { "renegade_netgunner", 14, 1 }'; a, b = P('"boss", 1, false, ' + K), P('"sniper", 1, false, ' + K); check('the fourth takes the boss, the vet the trapper', (a, b) == ('chaos_plague_ogryn', 'renegade_netgunner'), str((a, b)))
 def t_ritualist():
     """ritualists asked for the list of ritual shields and got nothing, which ended the mission"""
     rt, g = arena(); rt.execute(STEP); r = rt.eval('function() local e = FOE("cultist_ritualist", 12) e.bb.perception.aggro_state = "aggroed" STEP(4) return e.pos ~= nil end')()

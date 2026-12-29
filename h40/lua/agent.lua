@@ -27,6 +27,7 @@ A.SKILL = {
 A.COORD = {
 	spread = { 4.2, -.28, "x" },                             -- typical distance from the middle of the group, metres
 	help_delay = { 1.1, -.30, "x" }, help = { .88, .7, "p" }, focus = { .45, .6, "p" }, cover_me = { .5, .7, "p" }, stagger_abilities = { .4, .7, "p" }, wait = { .7, .8, "p" }, share = { .5, .7, "p" },
+	roles = { .10, 1.35, "p" },                              -- how strictly the four split the work (A.duties): rare in ordinary groups, .6 at +2
 }
 local function resolve(tbl, z, over)
 	local o = {}
@@ -38,7 +39,7 @@ local function resolve(tbl, z, over)
 end
 function A.setup(u, build)
 	u.z, u.zc = build.skill or 0, W.spec.coordination or 0
-	u.sk, u.co = resolve(A.SKILL, u.z, build.skill_values), resolve(A.COORD, u.zc, W.spec.coord_values)
+	u.sk, u.co = resolve(A.SKILL, u.z, build.skill_values), resolve(A.COORD, u.zc, W.spec.cfg.coord_values)
 	u.skill = u.sk
 	u.old_targets = W.spec.cfg.old_targets
 	u.policy = build.policy
@@ -61,6 +62,7 @@ function A.role(u)
 	local gs = 0
 	if u.policy then for _, r in ipairs(u.policy.ranged) do if r.class.special and r.class.special[1] > gs then gs = r.class.special[1] end end end
 	u.marksman = min(1, gs / max(1, best.melee))
+	u.crowd_value = max(best.melee, best.ranged)
 	return best.ranged > best.melee * 1.8 and "ranged" or "melee"
 end
 
@@ -174,10 +176,52 @@ A.danger = danger
 -- up close people go for these before anything else: before the horde round them, and before far away specials and elites
 local FOCUS = { renegade_berzerker = 1, cultist_berzerker = 1, renegade_executor = 1, chaos_ogryn_executor = 1, renegade_netgunner = 1, cultist_mutant = 1, cultist_mutant_mutator = 1, chaos_poxwalker_bomber = 1 }
 local function focus(e, d) return FOCUS[e.breed.name] and max(0, min(1, (14 - d) / 7)) or 0 end      -- in full within 7 m, gone at 14
+-- The split of work in a well drilled group. sniper: gunners and the specials that shoot, net, burn and throw. horde: thins the crowd. guard:
+-- staggers and taunts what is round the team. boss: monsters and captains, and a hand for the guard. Factors on what an enemy is worth.
+local DUTY = {
+	sniper = { renegade_netgunner = 3, renegade_grenadier = 3, cultist_grenadier = 3, renegade_flamer = 3, cultist_flamer = 3, renegade_sniper = 2.5, renegade_gunner = 2.5, cultist_gunner = 2.5, chaos_ogryn_gunner = 2.5, renegade_plasma_gunner = 2.5,
+		cultist_mutant = .3, cultist_mutant_mutator = .3, chaos_poxwalker_bomber = .5, lesser = .6, boss = .5 },
+	horde = { lesser = 16, renegade_rifleman = 4, renegade_assault = 4, cultist_assault = 4, boss = .5, other = .5 },
+	guard = { boss = .7 },
+	boss = { boss = 4 },
+}
+local OWN = { veteran = "sniper", psyker = "horde", ogryn = "guard" }
+function A.duties()                                          -- every class its own job; doubles and gaps are filled by who suits best
+	local free, left = { sniper = true, horde = true, guard = true, boss = true }, {}
+	for i = 1, #W.players do local u = W.players[i] local d = OWN[u.build.archetype] if d and free[d] then u.duty, free[d] = d, nil else left[#left + 1] = u end end
+	for _, d in ipairs({ "sniper", "horde", "guard", "boss" }) do
+		if free[d] and #left > 0 then
+			local bi, bv = 1, -1
+			for i, u in ipairs(left) do local v = d == "sniper" and u.marksman or d == "horde" and u.crowd_value or d == "guard" and u.health:max_health() or 1 if v > bv then bi, bv = i, v end end
+			-- with the usual vet, psyker and ogryn there is one left and one job left; missing classes are covered only by somebody able to
+			if d == "boss" or #left > 1 or d == "sniper" and bv >= 0.6 then table.remove(left, bi).duty = d free[d] = nil end
+		end
+	end
+	for _, u in ipairs(left) do u.duty = "boss" end
+	for i = 1, #W.players do local u = W.players[i] if u.duty == "boss" then u.co.help = u.co.help + (0.97 - u.co.help) * u.co.roles * 0.7 end end
+end
+local function at_mates(u, e)                                -- is this enemy on somebody else?
+	if e.attack and e.attack.target ~= u then return true end
+	for i = 1, #W.players do local p = W.players[i] if p ~= u and not p.gone then local dx, dy = p.pos.x - e.pos.x, p.pos.y - e.pos.y if dx * dx + dy * dy < 12 then return true end end end
+	return false
+end
+local function by_duty(u, e, w)
+	local f = DUTY[u.duty]
+	if not f then return 1 end
+	local boss = e.breed.tags.monster or e.kind == "captain"
+	local m = f[e.breed.name] or boss and f.boss or w <= 1 and f.lesser or f.other or 1
+	if (u.duty == "guard" or u.duty == "boss") and not boss and at_mates(u, e) then m = m * (u.duty == "guard" and 2 or 1.5) end
+	return 1 + (m - 1) * u.co.roles
+end
+local BLAST = 6.5                                            -- a burster's explosion reaches 6 m
+local function blast_hits_mates(u, e)
+	for i = 1, #W.players do local p = W.players[i] if p ~= u and not p.gone and E.dist(p, e) < BLAST then return true end end
+	return false
+end
 local function pull(u, e, d)                                 -- how much an enemy asks to be dealt with now
 	local w = danger(e)
 	if u.old_targets then return w * w / (1 + d / 22) end
-	return w * w * exp(-d / (u.sk.reach * (1 + 1.6 * u.marksman))) * (1 + 2 * focus(e, d))
+	return w * w * exp(-d / (u.sk.reach * (1 + 1.6 * u.marksman))) * (1 + 2 * focus(e, d)) * by_duty(u, e, w)
 end
 local function look(u, t)                                     -- one pass over the enemies: who is close, who is worth shooting
 	local px, py = u.pos.x, u.pos.y
@@ -218,6 +262,7 @@ local function look(u, t)                                     -- one pass over t
 					if e.holding or e.state == "leap" then s = s * 3 end
 					if e.breed.tags.monster or e.kind == "captain" then s = s * (d < 16 and 1.25 or 0.7) end      -- a boss on top of the group is everybody's target
 					if e.kind == "bomber" and d >= 7.5 and d < 26 then s = s * 2.2 end      -- the one thing that must not arrive
+					if e.kind == "bomber" and u.duty == "sniper" and u.co.roles > 0.05 and blast_hits_mates(u, e) then s = s * (1 - u.co.roles) end      -- not onto one's own team
 					if e.kind == "bomber" and d < 7.5 then s = 0 end      -- too close: it would go off in one's face
 					if s > bs and (d > 3 or w > 3) then best, bs = e, s end
 				elseif seen and d < 27 then
@@ -247,11 +292,12 @@ local function best_row(u, group, mix, near)
 	local list = u.policy and u.policy[group]
 	if not list or #list == 0 then return nil, 0 end
 	local br, bv, all = nil, -1, 0
+	local hold = u.duty == "guard" and 1 + 1.5 * u.co.roles or 1      -- the guard wants them off their feet more than dead
 	for i = 1, #list do
 		local v = 0
 		for cls, n in pairs(mix) do
 			local c = value(list[i], near and group == "ranged" and "near_" .. cls or cls)
-			if c then v = v + n * (c[1] + (cls == "horde" and c[3] * 400 or c[3] * 150)) end
+			if c then v = v + n * (c[1] + (cls == "horde" and c[3] * 400 or c[3] * 150) * hold) end
 		end
 		if v > bv then br, bv = list[i], v end
 	end
@@ -304,6 +350,8 @@ local function melee_target(u)                                -- faces where the
 			local s = 1 + (danger(e) - 1) * 0.6 * u.sk.priority + (u.old_targets and 0 or 2.5 * u.sk.priority * focus(e, d)) + (e.attack and e.attack.target == u and 0.6 or 0) + (d < 2.6 and 1.5 or 0) - (e.staggered_until and 0.2 or 0)
 			local ex, ey = e.pos.x - u.pos.x, e.pos.y - u.pos.y
 			for j = 1, u.nnear do local o = u.near[j] if o ~= e and o.d_tmp < 3 then local dot = (ex * (o.pos.x - u.pos.x) + ey * (o.pos.y - u.pos.y)) / max(0.3, d * o.d_tmp) if dot > 0.6 then s = s + 0.35 end end end
+			if u.duty == "boss" and (e.breed.tags.monster or e.kind == "captain") then s = s + 2 * u.co.roles
+			elseif (u.duty == "guard" or u.duty == "boss") and e.attack and e.attack.target ~= u then s = s + 1.2 * u.co.roles end
 			if e == u.target then s = s + 0.6 end
 			if s > bs then best, bs = e, s end
 		end
@@ -396,7 +444,7 @@ local function wants_push(u, t)
 	local tight = 0
 	for i = 1, u.nnear do local e = u.near[i] if e.d_tmp < 2.5 and not e.staggered_until and not e.breed.tags.monster then tight = tight + 1 end end
 	if tight < 3 then return false end
-	u.push_at = t + (random() < u.sk.push and 1.6 or 4) + random()
+	u.push_at = t + ((random() < u.sk.push and 1.6 or 4) + random()) * (u.duty == "guard" and 1 - 0.45 * u.co.roles or 1)
 	return true
 end
 local function press_attack(u, t)
@@ -573,6 +621,11 @@ local function abilities(u, t)
 	local sk = u.sk
 	-- how badly it is needed right now
 	local trouble = (tough < 0.35 and 1 or 0) + (hp < 0.4 and 0.7 or 0) + u.close * 0.18 + u.elites * 0.35 + (u.rescue_target and 1 or 0)
+	if u.duty == "guard" and u.co.roles > 0.05 then              -- the guard's taunt or shove is there for the others too
+		local worst = 0
+		for i = 1, #W.players do local p = W.players[i] if p ~= u and not p.gone and not p.downed and E.dist(u, p) < 9 then worst = max(worst, (p.tough:current_toughness_percent() < 0.35 and 1 or 0) + p.close * 0.18 + p.elites * 0.2) end end
+		trouble = trouble + worst * u.co.roles
+	end
 	local c = u.combat
 	if c and A.ready(u, c) then
 		local need = c.use == "escape" and 1.6 or c.use == "defend" and 1.3 or 1.1
@@ -689,6 +742,11 @@ local function move(u, t, dt)
 		end
 		-- drift back to one's place in the group
 		local ax, ay = W.anchor.x + cos(u.off_a) * u.co.spread * (u.role == "ranged" and 1.1 or 1) - (u.role == "ranged" and 1.5 or 0), sin(u.off_a) * u.co.spread
+		if (u.duty == "guard" or u.duty == "boss") and u.co.roles > 0.05 and not W.anchor.fall_back then      -- next to whoever is pressed hardest; the boss hunter lends the guard a hand
+			local m, mc = nil, 1.5
+			for i = 1, #W.players do local p = W.players[i] if p ~= u and not p.gone and p.close + (p.downed and 3 or 0) > mc and E.dist(u, p) < 16 then m, mc = p, p.close + (p.downed and 3 or 0) end end
+			if m then local r = u.co.roles * (u.duty == "guard" and 0.8 or 0.4) ax, ay = ax + (m.pos.x - ax) * r, ay + (m.pos.y - ay) * r end
+		end
 		local dx, dy = ax - u.pos.x, ay - u.pos.y
 		local d = sqrt(dx * dx + dy * dy)
 		if d > 1.2 and not (hunting and d < 22) then
@@ -731,6 +789,7 @@ end
 ---------------------------------------------------------------- one tick of one player's mind
 function A.think(u, dt, t)
 	if u.gone then return end
+	if not u.duty then A.duties() end
 	if u.downed or u.disabled or (u.busy_until or 0) > t then u.macro = nil if #u.incoming > 12 then u.incoming = {} end u.casting = nil u.in_cover = nil u.reloading = nil return end
 	if u.cs.state_name ~= "walking" then u.ud:write_component("sprint_character_state").is_sprinting = false end
 	if u.cs.state_name == "stunned" then u.seq_i, u.pre_i = 1, 1 end
