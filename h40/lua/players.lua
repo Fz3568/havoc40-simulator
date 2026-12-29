@@ -159,7 +159,8 @@ function PL.rescue(u, by, t)
 	Toughness.recover_max_toughness(u, "respawn", true)
 	local s = u.ud:write_component("slot_secondary")
 	if (s.max_ammunition_reserve or 0) > 0 then s.current_ammunition_reserve = max(s.current_ammunition_reserve, math.floor(s.max_ammunition_reserve * 0.5)) end
-	Managers.event:trigger("player_unit_spawned", u.player)
+	-- no "player_unit_spawned" here: the Havoc order and the mutators hang their buffs on a fresh body, but this one still wears them. Triggering
+	-- it took another 35% of the maximum health with every rescue, below zero after the second
 end
 
 ---------------------------------------------------------------- disabling enemies

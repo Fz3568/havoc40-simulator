@@ -96,6 +96,11 @@ def t_hang():
     try: R = batch.play([dict(s=.1, tag=0), dict(s=600, tag=1), dict(s=.1, tag=2)], workers=2, budget=2, grace=1)
     finally: batch._job = old
     check('a mission that never ends is given up', len(R) == 3 and sum('error' in r for r in R) == 1 and time.time() - t < 60, str(R))
+def t_rescue():
+    """every rescue took the Havoc order's 35% of maximum health away once more, until people stood with less than none"""
+    rt, g = arena(); rt.execute(STEP); r = rt.eval('''function() local u = W.players[1] for i = 2, #W.players do W.players[i].gone = true end STEP(0.2) local before = u.health:max_health() local out = {}
+      for i = 1, 3 do PL.die(u, W.t) u.hogtied = true PL.rescue(u, W.players[2], W.t) STEP(0.2) out[i] = u.health:max_health() end return before, out[1], out[3], u.health:current_health() end''')()
+    check('a rescue leaves the maximum health alone and gives half of it back', r[0] == r[1] == r[2] and abs(r[3] - r[0] / 2) <= 2, str(r))
 def t_ritualist():
     """ritualists asked for the list of ritual shields and got nothing, which ended the mission"""
     rt, g = arena(); rt.execute(STEP); r = rt.eval('function() local e = FOE("cultist_ritualist", 12) e.bb.perception.aggro_state = "aggroed" STEP(4) return e.pos ~= nil end')()
