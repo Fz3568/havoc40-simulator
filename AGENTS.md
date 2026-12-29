@@ -73,6 +73,7 @@ Diagnostics are started like any other run, with a spec such as `{"diag": "cls.p
 | how many specials come, how long do they live | `dis.py`, then `dis.py sum <report>` |
 | what does a mission hold, how long does each part take | `content.py`, then `content.py sum <report>` |
 | how fast one player clears a mixed horde, and what it costs | `pack.py`, cfg `builds`, `packs`, `horde`, `elites`; then `pack.py sum <report>` |
+| what each defensive talent gives back and prevents | `nodes.py`, cfg `build`, `mates`; then `nodes.py sum <report>` |
 | missions that never end | `stuck.py` |
 
 `<report>` is the text that `h40.cloud wait` prints, saved to a file. A probe only sees every tenth second unless the script sets
