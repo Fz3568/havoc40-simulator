@@ -135,6 +135,12 @@ def t_flame_skull():
     """an order for the Purgator skull did nothing at all: no fire, no charge spent, for every Skitarius who carried it"""
     r = skull('STEP(1, true) local E0 = {} for i = 1, 16 do E0[i] = FOE("chaos_newly_infected", 8 + (i % 4) * 0.6, (i % 4) - 1.5) E0[i].bb.perception.aggro_state = "aggroed" end u.target = E0[3] A.fire(u, u.blitz, W.t) STEP(6, true) return u.stat.blitz_spent >= 1 and 1 or 0, u.stat.kills, u.stat.damage')
     check('the flame skull burns a horde and costs a charge', r[0] == 1 and r[1] >= 5, str(r))
+CLAIMS = '''function(claims) local function P(c, a, gone) return { build = { archetype = c }, a = a, gone = gone } end local function left(p) return p.a end local function who(size, ...) local p = claims({ ... }, size, left) return p and p.build.archetype or "nobody" end
+  return who(0.06, P("cryptic", 0.1), P("veteran", 0.5), P("ogryn", 0.3)), who(0.06, P("cryptic", 0.1), P("veteran", 0.1), P("ogryn", 0.3)), who(0.06, P("cryptic", 0.4), P("veteran", 0.97), P("ogryn", 0.3)), who(0.2, P("cryptic", 0.4), P("veteran", 0.85), P("psyker", 1)),
+    who(0.06, P("cryptic", 0.4), P("veteran", 0.1, true), P("ogryn", 0.6)), who(0.06, P("cryptic", 1), P("veteran", 0.97), P("psyker", 1)), who(0.06, P("cryptic", 1), P("psyker", 1)) end'''
+def t_ammo():
+    """ammunition went to whoever was lowest; in real groups the Veteran has the first claim"""
+    rt, g = arena(); r = rt.eval(CLAIMS)(g.M.claims); check('the Veteran comes first, others take what is left over', tuple(r) == ('veteran', 'veteran', 'ogryn', 'cryptic', 'cryptic', 'veteran', 'nobody'), str(r))
 def t_chordclaw():
     """the Chordclaw stayed in the pocket on a boss, and struck whatever stood nearest instead of the elite beside it"""
     from h40 import community, builds

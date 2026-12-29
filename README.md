@@ -51,6 +51,11 @@ common in well drilled ones.
 | guard | Ogryn | staggers and pushes more, taunts for the others too, stands by whoever is pressed hardest |
 | boss | the fourth | monsters and captains first, helps the guard, quicker to help the others up |
 
+**Ammunition is the Veteran's first.** Others take a pack only when it would not fit into the Veteran's reserve any more, also when both are
+low (`M.claims` in `mission.lua`). A group that plays together always keeps to that, an ordinary one seven times out of ten; otherwise
+whoever walks past takes it. Next to a Veteran everybody else saves: they act as if they had 25 points less left (`A.THRIFT`), except
+against bosses, disablers and other dangerous targets. New since the numbers below were taken.
+
 A second player of a class, or a missing class, is filled by who suits best (`A.duties` in `agent.lua`). To switch roles alone:
 `"cfg":{"coord_values":{"roles":0}}`, 0 to 1.
 

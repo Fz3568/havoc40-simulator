@@ -106,13 +106,29 @@ local function neediest(f)
 	for i = 1, #W.players do local u = W.players[i] if not u.gone then local v = f(u) if not bv or v < bv then best, bv = u, v end end end
 	return best, bv
 end
+-- whose pack it is: the Veteran's as long as all of it fits in, also when others run just as low; the rest share what the Veteran has no use for
+function M.claims(players, size, left)
+	local vet, vv, other, ov
+	for i = 1, #players do
+		local p = players[i]
+		if not p.gone then
+			local v = left(p)
+			if p.build.archetype == "veteran" then if not vv or v < vv then vet, vv = p, v end
+			elseif not ov or v < ov then other, ov = p, v end
+		end
+	end
+	if vet and vv + size <= 1.0001 then return vet end
+	if other and ov < 1 then return other end
+	return vet and vv < 1 and vet or nil
+end
 local function take(s)
 	local mod = Managers.state.difficulty.get_ammo_modifier and Managers.state.difficulty:get_ammo_modifier() or 1
 	if Clips[s.name] then
-		-- a sharing group hands it to whoever needs it most; otherwise whoever walks past takes it
-		local u = random() < W.players[1].co.share + 0.2 and neediest(function (p) return (A.ammo_left(p)) end) or W.players[random(#W.players)]
-		if u and A.ammo_left(u) > 0.9 then u = neediest(function (p) return (A.ammo_left(p)) end) end      -- nobody takes what they cannot carry
-		if u and not u.gone and A.ammo_left(u) < 1 then W.ammo_taken = (W.ammo_taken or 0) + 1 give_ammo(u, Clips[s.name].ammunition_percentage * mod) end
+		-- a sharing group leaves it to whoever has the claim; otherwise whoever walks past takes it
+		local size = Clips[s.name].ammunition_percentage * mod
+		local u = random() < W.players[1].co.share + 0.2 and M.claims(W.players, size, A.ammo_left) or W.players[random(#W.players)]
+		if u and (u.gone or A.ammo_left(u) > 0.9) then u = M.claims(W.players, size, A.ammo_left) end      -- nobody takes what they cannot carry
+		if u and A.ammo_left(u) < 1 then W.ammo_taken = (W.ammo_taken or 0) + 1 u.stat.packs = u.stat.packs + 1 give_ammo(u, size) end
 	elseif s.name == "small_grenade" then
 		local u = neediest(function (p) if not p.blitz or p.ability:max_ability_charges("grenade_ability") == 0 then return 99 end return p.ability:remaining_ability_charges("grenade_ability") / max(1, p.ability:max_ability_charges("grenade_ability")) end)
 		if u and u.blitz then u.ability:restore_ability_charge("grenade_ability", 1) end

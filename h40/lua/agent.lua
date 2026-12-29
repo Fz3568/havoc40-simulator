@@ -405,10 +405,20 @@ local function melee_target(u)                                -- faces where the
 	return best
 end
 A.look, A.melee_target = look, melee_target
+-- next to a Veteran everybody else goes easy on the gun: they act as if they had less left, so hordes and riflemen are for the blade and
+-- the ammunition goes to what is dangerous. What one really has still counts for bosses, disablers and the like
+A.THRIFT = 0.25
+function A.felt_ammo(u, ammo)
+	if u.build.archetype == "veteran" or u.caster then return ammo end
+	for i = 1, #W.players do local p = W.players[i] if p ~= u and p.build.archetype == "veteran" and (p.ud:read_component("slot_secondary").max_ammunition_reserve or 0) > 0 then return ammo - A.THRIFT end end
+	return ammo
+end
 -- weapons that need no ammunition or cooling can be used freely; the rest is saved as it runs low
 local function decide(u, t)
 	local sk = u.sk
 	local ammo, clip = ammo_left(u)
+	local felt = A.felt_ammo(u, ammo)
+	local saves = felt < ammo
 	local hot = heat(u)
 	local mt = melee_target(u)
 	local locked = u.close >= 1 or u.nearest_d < 3.6
@@ -446,10 +456,10 @@ local function decide(u, t)
 		if rr and ammo > 0.12 and hot < (u.caster and 0.88 or 0.8) and clip > 0 and not u.reloading then
 			-- a gun in a melee gives up blocking and pushing; scarce ammunition is worth more than its damage
 			local cost = (rr.class.near_horde or rr.class.horde)[4]
-			local scarce = cost > 0.01 and (0.45 + 0.45 * ammo) or 0.85
+			local scarce = cost > 0.01 and (0.45 + 0.45 * max(0, felt)) or 0.85
 			local drawn = u.slot == "slot_secondary" and t < (u.swap_ok or 0) and u.close <= 3      -- just drawn: it is used before it goes away again
 			-- scarce ammunition is not spent on a plain horde by somebody who fights with a blade
-			local plain = cost > 0.01 and u.role == "melee" and u.elites == 0 and ammo < 0.6 and u.tough:current_toughness_percent() > 0.3
+			local plain = cost > 0.01 and (u.role == "melee" or saves) and u.elites == 0 and felt < 0.6 and u.tough:current_toughness_percent() > 0.3
 			if drawn or u.caster or not plain and rv * scarce * (u.role == "ranged" and 1 or 0.8) > v * 1.15 then use(u, "slot_secondary", rr, mt or tgt, t) return end
 		end
 		if row and mt then
@@ -462,7 +472,7 @@ local function decide(u, t)
 		end
 	end
 	-- a horde walking up is what a flamer is carried for
-	if u.role == "melee" and u.crowd_gun and not u.caster and (u.crowd or 0) >= 6 and u.close <= 1 and u.nearest and u.nearest_d > 1.8 and u.nearest_d < 9 and ammo > 0.6 and clip > 0 and hot < 0.8 and not u.in_cover then
+	if u.role == "melee" and u.crowd_gun and not u.caster and (u.crowd or 0) >= 6 and u.close <= 1 and u.nearest and u.nearest_d > 1.8 and u.nearest_d < 9 and felt > 0.6 and clip > 0 and hot < 0.8 and not u.in_cover then
 		for k in pairs(mix) do mix[k] = nil end
 		mix.horde = 1
 		local row = best_row(u, "ranged", mix, u.nearest_d < 4)
@@ -480,7 +490,7 @@ local function decide(u, t)
 		local w = danger(tgt)
 		-- ammunition is scarce at Havoc 40: common enemies are left for the blade unless the gun runs on heat or peril
 		local free = row and row.class.horde[4] <= 0.01
-		local worth = free or w >= 4 and ammo > 0.03 or w >= 2.5 and ammo > 0.3 or u.role == "ranged" and ammo > 0.35 or ammo > 0.9
+		local worth = free or w >= 4 and ammo > 0.03 or w >= 2.5 and felt > 0.3 or u.role == "ranged" and felt > 0.35 or felt > 0.9
 		-- flamers, purgatus and the like only reach a few metres
 		local short = row and row.class.special[1] < 0.2 * row.class.near_horde[1]
 		if row and v > 40 and worth and hot < (u.caster and 0.88 or 0.82) and d > 2.2 and (not short or d < 9) and not tgt.masked and W.visible_between(u.pos.x, tgt.pos.x) then use(u, "slot_secondary", row, tgt, t) return end
