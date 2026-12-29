@@ -114,7 +114,7 @@ with `all_damage` (added when the data is loaded).
 - **Survival by class and weapon is only roughly right**; do not rank builds by health lost alone.
 - **The coordination dial is an assumption.** Nothing in the data says how good real groups at +2 are. Team roles alone made no
   measurable difference (45 missions: 81% against 83% of the map).
-- All simulated teams kill at the same pace; real ones differ a lot.
+- Simulated teams differ less in how fast they kill than real ones do (spread 0.21 against 0.30).
 - `press` is low (0.2: an enemy with a chance to strike takes one in five). It stands for everything the corridor leaves out: doors, ledges,
   detours, crowding, target changes. Builds that live off specific terrain or positions cannot be judged.
 - Not simulated: barrels and other hazards, stims other than corruption, the Sister's buff-drone pulses, friendly blocking of shots, dashes
@@ -128,7 +128,7 @@ with `all_damage` (added when the data is loaded).
 on several machines at once and sends back one encrypted report, which is opened on your computer. Standard machines cost nothing for
 public repositories; keep runs to a sensible size all the same. Push changes first: the run uses the code that is on GitHub.
 
-    py -3.13 -E -m h40.cloud start '{"tests":true}' 5      # prints the number of the run
+    py -3.13 -E -m h40.cloud start tests 6                 # prints the number of the run
     py -3.13 -E -m h40.cloud wait <run>                    # prints its report
     py -3.13 -E -m h40.cloud fetch <run>                   # every part, for diag/
 
@@ -147,7 +147,7 @@ outside the repository. The workflow starts by hand only, and only its unlock an
 
 ## Tests
 
-    py -3.13 -E -m h40.cloud start '{"tests":true}' 5                 # tests/test_fight.py on GitHub, split over 5 machines
+    py -3.13 -E -m h40.cloud start tests 6                            # tests/test_fight.py on GitHub, split over 6 machines
     py -3.13 -E tests/test_core.py [orders|spawner|builds|damage]     # local, 10-60 s each
 
 `tests/test_fight.py` guards the mistakes found while building this: enemies freezing 5-7 m away, suppressed shooters staying awake for
@@ -155,6 +155,8 @@ good, kills giving no toughness and no kill talents, slides not counting as dodg
 rescue taking 35% of the maximum health away every time, packs that could not be passed by, and players who never pause.
 
 ## Files
+
+`AGENTS.md`: how to work on the code. `specs/`: ready-made runs, started with `h40.cloud start '@specs/<file>'`.
 
 `h40/lua/`: `env` engine layer - `world` level, managers, deaths - `player`, `players` a player and what can happen to one - `combat` hits -
 `driver` swings, shots, flames - `things` projectiles, liquids - `enemies` enemy behaviour - `policy` what a weapon can do (bench) - `agent`

@@ -1,4 +1,5 @@
-"""Benches community builds of one ranged weapon and prints the best patterns.  diag/bench.py jobs(ignored) secs {"ranged": "forcestaff_p2_m1", "n": 2}"""
+"""Benches community builds of a weapon and prints the best patterns; every job takes the next weapon of the list.
+   diag/bench.py jobs secs {"ranged": ["forcestaff_p2_m1"], "n": 2}   with "by": "melee" the list names blades"""
 import sys, json; sys.path.insert(0, '.')
 from h40 import sim, policy, community, builds
 o = json.loads(sys.argv[3]); rt = sim.new(); policy.bench_world(rt); n = 0; k = int(sys.argv[1].split(',')[0]); W = o['ranged'][k % len(o['ranged'])]
