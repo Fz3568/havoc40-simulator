@@ -22,7 +22,7 @@ A.SKILL = {
 	sloppy = { .30, -.40, "x" },                             -- share of time spent on a worse attack than the best known one
 	priority = { .70, .60, "p" },                            -- picks the most pressing target over the nearest one
 	reach = { 11, .22, "x" },                                -- metres over which attention fades: what is close comes first
-	ability_hold = { 16, -.9, "x" },                         -- seconds an ability lies ready before it comes to mind; real players sit on it for half a minute, good ones much less
+	ability_hold = { 22, -.9, "x" },                         -- seconds an ability lies ready before it comes to mind; real players sit on it for half a minute, good ones much less
 	ability_delay = { 2.5, -.35, "x" }, ability_sense = { .7, .5, "p" }, blitz_every = { 11, -.25, "x" }, give_ground = { .6, .7, "p" }, push = { .6, .6, "p" }, position = { .62, .5, "p" } --[[ finds a wall or doorway to fight from ]], footwork = { .78, .55, "p" } --[[ share of full walking speed kept up while fighting ]], cover = { .55, .5, "p" }, look = { .55, .4, "p" },
 }
 A.COORD = {
@@ -640,8 +640,8 @@ local function abilities(u, t)
 		local need = c.use == "escape" and 1.6 or c.use == "defend" and 1.3 or 1.1
 		if c.use == "elite" then need = u.elites >= 1 and u.nearest_d < 5 and 0.5 or 2.2 elseif c.use == "engage" then need = u.pack >= 5 and 0.8 or 1.5 end
 		if (W.t - (W.team_ability_t or -99)) < 5 and random() < u.co.stagger_abilities then need = need + 0.9 end
-		if c.name:find("psyker_shout") and heat(u) > 0.72 then trouble = trouble + 1.5 end      -- the shout empties the peril: that is what it is kept for
-		if trouble >= need and (t >= u.ability_from or trouble >= need + 1.2) then      -- in real trouble it does come to mind
+		if c.name:find("psyker_shout") and heat(u) > 0.72 then trouble, u.ability_from = trouble + 1.5, t end      -- the shout empties the peril: that is what it is kept for
+		if trouble >= need and (t >= u.ability_from or trouble >= need + 1.6) then      -- in real trouble it does come to mind
 			u.want_ability = u.want_ability or t + sk.ability_delay * -log(max(0.05, random())) * 0.7
 			if t >= u.want_ability and random() < sk.ability_sense then
 				u.want_ability, u.ability_from = nil, nil              -- with several charges the next one has to come to mind again
