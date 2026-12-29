@@ -66,7 +66,9 @@ function A.role(u)
 	u.marksman = min(1, gs / max(1, best.melee))
 	u.crowd_value = max(best.melee, best.ranged)
 	u.crowd_staff = u.build.ranged and u.build.ranged.template:find("forcestaff") and best.ranged >= gs
-	u.crowd_gun = best.ranged >= 0.8 * best.melee                -- flamers and the like: drawn for a horde on its way, not only for single targets
+	local far = 0
+	if u.policy then for _, r in ipairs(u.policy.ranged) do local c = r.class.horde if c then far = max(far, c[1] / (1 + 3.5 * (c[6] or 0))) end end end
+	u.crowd_gun = far >= 0.8 * best.melee                        -- flamers and the like: drawn for a horde on its way, not only for single targets
 	-- what gun and blade do to a boss
 	local function against(g, cls) local v = 0 if u.policy then for _, r in ipairs(u.policy[g]) do local c = r.class[cls] if c then v = max(v, c[1] / (1 + 3.5 * (c[6] or 0))) end end end return v end
 	u.boss_gun = against("ranged", "near_monster") > 0.9 * against("melee", "monster")
