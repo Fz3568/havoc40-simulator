@@ -22,6 +22,7 @@ A.SKILL = {
 	sloppy = { .30, -.40, "x" },                             -- share of time spent on a worse attack than the best known one
 	priority = { .70, .60, "p" },                            -- picks the most pressing target over the nearest one
 	reach = { 11, .22, "x" },                                -- metres over which attention fades: what is close comes first
+	ability_hold = { 16, -.9, "x" },                         -- seconds an ability lies ready before it comes to mind; real players sit on it for half a minute, good ones much less
 	ability_delay = { 2.5, -.35, "x" }, ability_sense = { .7, .5, "p" }, blitz_every = { 11, -.25, "x" }, give_ground = { .6, .7, "p" }, push = { .6, .6, "p" }, position = { .62, .5, "p" } --[[ finds a wall or doorway to fight from ]], footwork = { .78, .55, "p" } --[[ share of full walking speed kept up while fighting ]], cover = { .55, .5, "p" }, look = { .55, .4, "p" },
 }
 A.COORD = {
@@ -79,6 +80,7 @@ local HAND = {                                               -- abilities held l
 	psyker_shield = { "psyker_force_field", { { "place_force_field", .7 } } }, psyker_shield_dome = { "psyker_force_field_dome", { { "place_force_field", .7 } } }, dauntless_banner = { "dauntless_banner", { { "place_aim_start", .1 }, { "place_aim_end", 1 } } }, dauntless_beads = { "dauntless_prayer", { { "channel", 1.2 } } },
 	dauntless_whip = { "dauntless_whip", { { "ability_pressed", .8 }, { "ability_pressed", .3 }, { "ability_pressed", .8 } } }, missile_launcher = { "missile_launcher", { { "shoot_charge", 4 } } }, dauntless_syringe_p1_m1 = { "dauntless_syringe", { { "select_aim", .1 }, { "aim_start_close", .2 }, { "use_close", .5 } } },
 }
+HAND.transonic_claw_p1_m1 = { "cryptic_transonic_claw", { { "lunge_aim_end", 1.5 } } }      -- drawn like a weapon: aims by itself, strikes on letting go
 A.HAND, A.PRESS = HAND, PRESS
 function A.ability_plan(u, kind, ab)
 	if not ab then return nil end
@@ -87,9 +89,10 @@ function A.ability_plan(u, kind, ab)
 	local starts = false
 	if tn and AT[tn] and AT[tn].actions then for _, a in pairs(AT[tn].actions) do if a.start_input then starts = true end end end
 	local held = ab.inventory_item_name and HAND[ab.inventory_item_name:match("([%w_]+)$")]
+	if tn == "cryptic_chordclaw" then starts = false end      -- its own template only aims; the strike is the claw's
 	if tn and AT[tn] and AT[tn].action_inputs and (starts or not held) then
 		local ai = AT[tn].action_inputs
-		local p = ai.shout_pressed and PRESS.shout or ai.combat_ability_pressed and PRESS.veteran or ai.stance_pressed and PRESS.stance or ai.ability_pressed and PRESS.direct or ai.aim_pressed and { "aim_pressed", ai.aim_released and "aim_released" or nil, tn:find("chordclaw") and 0.6 or 0.15 } or nil
+		local p = ai.shout_pressed and PRESS.shout or ai.combat_ability_pressed and PRESS.veteran or ai.stance_pressed and PRESS.stance or ai.ability_pressed and PRESS.direct or ai.aim_pressed and { "aim_pressed", ai.aim_released and "aim_released" or nil, 0.15 } or nil
 		if p then return { kind = kind, id = kind .. "_action", press = p, name = tn, ability = ab, use = A.use_of(tn) } end
 	end
 	local item = ab.inventory_item_name
@@ -627,18 +630,19 @@ local function abilities(u, t)
 		trouble = trouble + worst * u.co.roles
 	end
 	local c = u.combat
-	if c and A.ready(u, c) then
+	local ready = c and A.ready(u, c)
+	if not ready then u.ability_from = nil elseif not u.ability_from then u.ability_from = t + sk.ability_hold * -log(max(0.02, random())) end
+	if ready then
 		local need = c.use == "escape" and 1.6 or c.use == "defend" and 1.3 or 1.1
 		if c.use == "elite" then need = u.elites >= 1 and u.nearest_d < 5 and 0.5 or 2.2 elseif c.use == "engage" then need = u.pack >= 5 and 0.8 or 1.5 end
 		if (W.t - (W.team_ability_t or -99)) < 5 and random() < u.co.stagger_abilities then need = need + 0.9 end
 		if c.name:find("psyker_shout") and heat(u) > 0.72 then trouble = trouble + 1.5 end      -- the shout empties the peril: that is what it is kept for
-		if trouble >= need then
+		if trouble >= need and (t >= u.ability_from or trouble >= need + 1.2) then      -- in real trouble it does come to mind
 			u.want_ability = u.want_ability or t + sk.ability_delay * -log(max(0.05, random())) * 0.7
 			if t >= u.want_ability and random() < sk.ability_sense then
 				u.want_ability = nil
 				if u.nearest then u.target = u.nearest end
 				A.fire(u, c, t)
-				u.stat.abilities = u.stat.abilities + 1
 				W.team_ability_t = t
 				return
 			end

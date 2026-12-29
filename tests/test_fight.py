@@ -76,6 +76,16 @@ def t_roles():
     M = '{ "cultist_mutant", 9, 0 }, { "renegade_gunner", 16, 1 }'; a, b = P('"sniper", 1, false, ' + M), P('"sniper", 0, false, ' + M); check('the vet leaves the mutant for the gunner, others do not', (a, b) == ('renegade_gunner', 'cultist_mutant'), str((a, b)))
     H = '{ "chaos_newly_infected", 6, 0 }, { "renegade_gunner", 18, 1 }'; a, b = P('"horde", 1, false, ' + H), P('"horde", 0, false, ' + H); check('the psyker thins the horde', (a, b) == ('chaos_newly_infected', 'renegade_gunner'), str((a, b)))
     K = '{ "chaos_plague_ogryn", 12, 0 }, { "renegade_netgunner", 14, 1 }'; a, b = P('"boss", 1, false, ' + K), P('"sniper", 1, false, ' + K); check('the fourth takes the boss, the vet the trapper', (a, b) == ('chaos_plague_ogryn', 'renegade_netgunner'), str((a, b)))
+def t_abilities():
+    """the Chordclaw was never drawn and the syringe with the dash talent hung in its aim: neither ever went off"""
+    from h40 import community, builds
+    P = [p for m in community.havoc40(300) for p in m['players'] if builds.usable(p)]; j = calib.jobs(1, 3)[0]
+    for name, want in (('Chordclaw', 'cryptic_chordclaw'), ('syringe with dash', 'dauntless_ability_syringe_dash')):
+        b = [builds.from_community(p) for p in P if want in p['build']['talents']][:4]
+        if len(b) < 4: check(name, False, 'no such builds'); continue
+        for x in b: x['skill'] = 1.
+        r = sim.run(sim.new(), b, j['order'], j['seed'], maxt=150.); n = [p['abilities'] / (r['time'] / 60) for p in r['players']]
+        check('%s goes off, and not more often than it can' % name, sum(n) / 4 > 0.3 and max(n) < 9, 'uses a minute %s' % [round(x, 1) for x in n])
 def t_ritualist():
     """ritualists asked for the list of ritual shields and got nothing, which ended the mission"""
     rt, g = arena(); rt.execute(STEP); r = rt.eval('function() local e = FOE("cultist_ritualist", 12) e.bb.perception.aggro_state = "aggroed" STEP(4) return e.pos ~= nil end')()

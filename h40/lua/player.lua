@@ -217,6 +217,18 @@ function P.new(index, build, pos)
 	u.spread = set("weapon_spread_system", require("scripts/extension_systems/spread/player_unit_weapon_spread_extension"):new(ctx, u, { spread_seed = sd }))
 	u.recoil = set("weapon_recoil_system", require("scripts/extension_systems/recoil/player_unit_weapon_recoil_extension"):new(ctx, u, { recoil_seed = sd + 1, player = u.player, is_local_unit = false }))
 	local Ability = require("scripts/extension_systems/ability/player_unit_ability_extension")
+	if not P.ability_ready then                               -- once: count what really goes off; nobody dashes in the corridor, so talents that add a dash take the way without it
+		P.ability_ready = true
+		local spend = Ability.consume_ability_usage_cost
+		Ability.consume_ability_usage_cost = function (self, ability_type, ...)
+			local owner = self._unit
+			if ability_type == "combat_ability" and owner and owner.stat then owner.stat.abilities = owner.stat.abilities + 1 end
+			return spend(self, ability_type, ...)
+		end
+		local Talents = require("scripts/extension_systems/talent/player_unit_talent_extension")
+		local rule = Talents.has_special_rule
+		Talents.has_special_rule = function (self, name) if name == "allow_dash" then return false end return rule(self, name) end
+	end
 	local ability = Ability:new(ctx, u, { player = u.player, is_server = true, is_local_unit = false }, god)
 	u.ability = set("ability_system", ability)
 	local cs = require("scripts/settings/player_character/player_character_constants").coherency
