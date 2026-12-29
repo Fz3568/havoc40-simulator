@@ -41,6 +41,19 @@ crushers, trappers, mutants and poxbursters come before the horde around them an
 one's throat, anything beyond 14 m waits (for builds with a strong gun or staff: with two or more). Those builds also look further, because
 real Psykers and Veterans kill the most specials. Better players look a little further and pick the pressing target more often.
 
+**Team roles** come in with the coordination dial: hardly there at 0 (10%), 0.3 at +1, 0.6 at +2, 0.9 at +3. Rare in ordinary groups,
+common in well drilled ones.
+
+| role | who | what changes |
+|---|---|---|
+| sniper | Veteran | gunners, reapers, snipers, trappers, bombers and flamers first; mutants and bursters less; a burster only when its blast (6 m) hits no team-mate |
+| horde | Psyker | thins the crowd: groaners and light gunmen before elites |
+| guard | Ogryn | staggers and pushes more, taunts for the others too, stands by whoever is pressed hardest |
+| boss | the fourth | monsters and captains first, helps the guard, quicker to help the others up |
+
+A second player of a class, or a missing class, is filled by who suits best (`A.duties` in `agent.lua`). To switch roles alone:
+`"cfg":{"coord_values":{"roles":0}}`, 0 to 1.
+
 ## How it was fitted, and how well it matches
 
 Real players: 300 rank-40 missions, 1,074 player runs over 5 minutes (community dump). Simulated: 189 missions of real community teams
@@ -131,6 +144,6 @@ the person playing - `areas` companions, fields, smoke - `mission` a whole run -
 `h40/`: `sim` one mission - `batch` many - `calib` against real players - `targets` what real players go through - `compare` builds -
 `cloud` GitHub - `vault` encryption - `builds`, `community`, `playdata` loadouts and logs - `missions`, `havoc` maps and orders - `cool`, `quiet` care for a warm laptop
 
-`diag/`: one-off questions, run with `h40.cloud start` and `{"diag":"<file>","jobs":[..],"maxt":600,"cfg":{}}`; `full.py` is the overview.
+`diag/pairs.py <folder>`: two configurations of one run, mission by mission, with 90% ranges. `diag/`: one-off questions, run with `h40.cloud start` and `{"diag":"<file>","jobs":[..],"maxt":600,"cfg":{}}`; `full.py` is the overview.
 
 Community data: Havoc guide by tadeasf, https://havoc-guide.tadeasfort.dev/stats/ (names dropped on import).
