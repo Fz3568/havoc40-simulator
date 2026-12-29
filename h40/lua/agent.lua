@@ -151,6 +151,7 @@ function A.prey(u, reach)
 end
 function A.fire(u, plan, t)
 	u.casting = { plan = plan, step = 0, at = t, rep = 1, started = t }
+	if plan.kind == "grenade_ability" then u.blitz_left, u.blitz_look = u.ability:remaining_ability_charges("grenade_ability"), t + 3 end
 	-- the Chordclaw held strikes one target; tapped it sweeps (Axial Slash) or stabs, which is what a crowd calls for
 	if plan.name == "cryptic_transonic_claw" and u.close >= 3 and u.talent:has_special_rule("cryptic_chordclaw_do_horizontal_swipe") and not (u.target and A.prey(u, 3.5) == u.target) then u.casting.steps = { { "instant_ability_use", 1.1 } } end
 	u.input.q.weapon_action = nil
@@ -169,7 +170,7 @@ local function cast(u, t)
 		elseif u.input.q[p.id] == nil then u.casting = nil else c.step = c.step - 1 end
 		return
 	end
-	if p.quick then u.input:press("weapon_action", "grenade_ability", p.quick) u.casting = nil return end
+	if p.quick then u.input:press("weapon_action", "wield", "grenade_ability_pressed") u.casting = nil return end      -- thrown past the weapon in hand; the template asks for the button, not for the thing
 	if c.step == 0 then
 		u.main_slot = (u.slot == "slot_primary" or u.slot == "slot_secondary") and u.slot or u.main_slot
 		P.wield(u, p.slot, t)
@@ -698,6 +699,10 @@ end
 
 ---------------------------------------------------------------- when to use the ability and the blitz
 local function abilities(u, t)
+	if u.blitz_look and t >= u.blitz_look then
+		u.blitz_look = nil
+		if u.ability:remaining_ability_charges("grenade_ability") < u.blitz_left then u.stat.blitz_spent = u.stat.blitz_spent + 1 end
+	end
 	if u.casting or t < u.ability_at then return end
 	u.ability_at = t + 0.25
 	local shot_at = t - (u.fired_on or -9) < 0.8

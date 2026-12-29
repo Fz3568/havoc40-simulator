@@ -223,7 +223,6 @@ function P.new(index, build, pos)
 		Ability.consume_ability_usage_cost = function (self, ability_type, ...)
 			local owner = self._unit
 			if ability_type == "combat_ability" and owner and owner.stat then owner.stat.abilities = owner.stat.abilities + 1 end
-			if ability_type == "grenade_ability" and owner and owner.stat then owner.stat.blitz_spent = owner.stat.blitz_spent + 1 end
 			return spend(self, ability_type, ...)
 		end
 		local Talents = require("scripts/extension_systems/talent/player_unit_talent_extension")
