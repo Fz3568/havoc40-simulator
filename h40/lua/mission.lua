@@ -121,6 +121,52 @@ function M.claims(players, size, left)
 	if other and ov < 1 then return other end
 	return vet and vv < 1 and vet or nil
 end
+-- an ammo crate: four charges, used up on the spot, since nobody walks back to one. Whose turn it is: an Ogryn whose big frag is gone, the
+-- Veteran until full but at most twice, the Skitarius, then whoever is lowest
+M.CRATE_CHARGES = 4
+function M.crate_next(players, used, left, frag, charges, refills)
+	local function free(p, most) return not p.gone and (used[p] or 0) < most end
+	local function lacks(p) return refills and charges(p) < 1 end
+	local best, bv
+	for i = 1, #players do local p = players[i] if free(p, 1) and frag(p) and refills and charges(p) <= 0 then return p end end
+	for i = 1, #players do local p = players[i] if p.build.archetype == "veteran" and free(p, 2) and left(p) < 0.99 and (not bv or left(p) < bv) then best, bv = p, left(p) end end
+	if best then return best end
+	for i = 1, #players do local p = players[i] if p.build.archetype == "cryptic" and free(p, 1) and (left(p) < 0.9 or lacks(p)) then return p end end
+	for i = 1, #players do local p = players[i] if p.build.archetype ~= "veteran" and free(p, 2) and (left(p) < 0.9 or lacks(p)) and (not bv or left(p) < bv) then best, bv = p, left(p) end end
+	return best
+end
+-- it is put down when the Veteran runs low, or the Ogryn has no frag left and the Veteran could do with some too; without a Veteran, when a gun runs low
+function M.crate_wanted(players, left, frag, charges)
+	local vet
+	for i = 1, #players do local p = players[i] if not p.gone and p.build.archetype == "veteran" then vet = min(vet or 1, left(p)) end end
+	for i = 1, #players do
+		local p = players[i]
+		if not p.gone then
+			if left(p) < (p.role == "ranged" and not vet and 0.35 or 0.12) then return true end
+			if frag(p) and charges(p) <= 0 and vet and vet < 0.6 then return true end
+		end
+	end
+	return vet ~= nil and vet < 0.35
+end
+local function big_frag(p) return p.blitz ~= nil and p.blitz.name == "ogryn_grenade_frag" end
+local function charges_left(p) local n = p.blitz and p.ability:max_ability_charges("grenade_ability") or 0 return n > 0 and p.ability:remaining_ability_charges("grenade_ability") / n or 1 end
+local function open_crate()
+	local mod = Managers.state.difficulty.get_ammo_modifier and Managers.state.difficulty:get_ammo_modifier() or 1
+	-- somebody's Field Improvisation makes the crate refill grenades, for everybody
+	local refills = false
+	for i = 1, #W.players do if not W.players[i].gone and W.players[i].buffs:has_keyword("improved_ammo_pickups") then refills = true end end
+	local used = {}
+	for _ = 1, M.CRATE_CHARGES do
+		local u = random() < W.players[1].co.share + 0.2 and M.crate_next(W.players, used, A.ammo_left, big_frag, charges_left, refills) or W.players[random(#W.players)]
+		if u and (u.gone or A.ammo_left(u) >= 0.99 and not (refills and charges_left(u) < 1)) then u = M.crate_next(W.players, used, A.ammo_left, big_frag, charges_left, refills) end
+		if not u then break end                                  -- what nobody can use stays behind
+		used[u] = (used[u] or 0) + 1
+		u.stat.crate = u.stat.crate + 1
+		give_ammo(u, mod)
+		local n = u.blitz and u.ability:max_ability_charges("grenade_ability") or 0
+		if refills and n > 0 and not (u.talent:has_special_rule("disable_grenade_pickups") and not u.talent:has_special_rule("ammo_pickups_refills_grenades")) then u.ability:restore_ability_charge("grenade_ability", min(n, math.ceil(n * mod))) end
+	end
+end
 local function take(s)
 	local mod = Managers.state.difficulty.get_ammo_modifier and Managers.state.difficulty:get_ammo_modifier() or 1
 	if Clips[s.name] then
@@ -142,16 +188,9 @@ local function supplies(t, calm)
 		W.next_supply = W.next_supply + 1
 	end
 	if not calm then return end
-	if (W.bag.ammo_cache_pocketable or 0) > 0 then               -- an ammo crate fills everybody up; it is put down once somebody who lives off the gun runs low
-		for i = 1, #W.players do
-			local u = W.players[i]
-			if not u.gone and u.role == "ranged" and A.ammo_left(u) < 0.35 or not u.gone and A.ammo_left(u) < 0.12 then
-				W.bag.ammo_cache_pocketable = W.bag.ammo_cache_pocketable - 1
-				local mod = Managers.state.difficulty.get_ammo_modifier and Managers.state.difficulty:get_ammo_modifier() or 1
-				for j = 1, #W.players do if not W.players[j].gone then give_ammo(W.players[j], mod) end end
-				break
-			end
-		end
+	if (W.bag.ammo_cache_pocketable or 0) > 0 and M.crate_wanted(W.players, A.ammo_left, big_frag, charges_left) then
+		W.bag.ammo_cache_pocketable = W.bag.ammo_cache_pocketable - 1
+		open_crate()
 	end
 	if (W.bag.medical_crate_pocketable or 0) > 0 then
 		local hurt = 0

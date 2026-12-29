@@ -28,7 +28,7 @@ local function hook_toughness(u)                             -- toughness hits c
 	local add = t.add_damage
 	t.add_damage = function (s, amount, ...) amount = (amount or 0) * (W.cfg.x_dmg or 1) u.tough_hit_t = W.t u.stat.toughness_taken = u.stat.toughness_taken + (amount or 0) return add(s, amount, ...) end
 end
-PL.stat_names = { "damage", "kills", "damage_taken", "toughness_taken", "hits_taken", "downed", "deaths", "revives", "rescues", "frees", "disabled", "dodges", "dodge_ok", "blocks", "abilities", "blitzes", "blitz_spent", "packs", "shots", "swings", "elites", "specials", "lesser", "monsters", "time_disabled", "time_down", "melee_damage", "ranged_damage", "other_damage", "heal" }
+PL.stat_names = { "damage", "kills", "damage_taken", "toughness_taken", "hits_taken", "downed", "deaths", "revives", "rescues", "frees", "disabled", "dodges", "dodge_ok", "blocks", "abilities", "blitzes", "blitz_spent", "packs", "crate", "shots", "swings", "elites", "specials", "lesser", "monsters", "time_disabled", "time_down", "melee_damage", "ranged_damage", "other_damage", "heal" }
 function PL.setup(u)
 	local ud = u.ud
 	u.inp = { get = function (_, k) if k == "move" then return u.move or ZERO end return u.hold and u.hold[k] or false end }

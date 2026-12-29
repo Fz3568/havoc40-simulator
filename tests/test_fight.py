@@ -141,6 +141,21 @@ CLAIMS = '''function(claims) local function P(c, a, gone) return { build = { arc
 def t_ammo():
     """ammunition went to whoever was lowest; in real groups the Veteran has the first claim"""
     rt, g = arena(); r = rt.eval(CLAIMS)(g.M.claims); check('the Veteran comes first, others take what is left over', tuple(r) == ('veteran', 'veteran', 'ogryn', 'cryptic', 'cryptic', 'veteran', 'nobody'), str(r))
+CRATE = '''function(M, refills, ...) local P = {} for i, r in ipairs({ ... }) do P[i] = { build = { archetype = r[1] }, a = r[2], c = r[3], f = r[4], role = r[5] or "melee" } end
+  local left, frag, charges = function(p) return p.a end, function(p) return p.f and true or false end, function(p) return p.c end local wanted = M.crate_wanted(P, left, frag, charges) local used, out = {}, {}
+  for _ = 1, M.CRATE_CHARGES do local u = M.crate_next(P, used, left, frag, charges, refills) if not u then break end used[u] = (used[u] or 0) + 1 out[#out + 1] = u.build.archetype u.a = math.min(1, u.a + 0.4) if refills then u.c = 1 end end return wanted, table.concat(out, " ") end'''
+CRATE_CASES = [((True, '{"veteran",.1,1}', '{"ogryn",.3,0,true}', '{"cryptic",.2,.2}', '{"psyker",1,1}'), (True, 'ogryn veteran veteran cryptic')),      # the full team: frag, Veteran twice, Skitarius
+               ((True, '{"veteran",.1,1}', '{"ogryn",.3,1,true}', '{"cryptic",.2,.2}', '{"psyker",1,1}'), (True, 'veteran veteran cryptic ogryn')),      # the frag is still there
+               ((False, '{"veteran",.3,1}', '{"ogryn",.8,0,true}', '{"cryptic",.5,.2}', '{"psyker",1,1}'), (True, 'veteran veteran cryptic ogryn')),     # no Field Improvisation: no frag from a crate
+               ((True, '{"veteran",.7,1}', '{"ogryn",.8,0,true}', '{"cryptic",.5,.2}', '{"psyker",1,1}'), (False, 'ogryn veteran cryptic')),             # nobody needs it yet; one charge would be left behind
+               ((True, '{"veteran",.5,1}', '{"ogryn",.9,0,true}', '{"zealot",.9,1}', '{"psyker",1,1}'), (True, 'ogryn veteran veteran'))]                # the empty frag is reason enough
+def crate_cases(rt, M):
+    for (refills, *team), want in CRATE_CASES:
+        r = rt.eval(CRATE)(M, refills, *[rt.eval(x) for x in team]); yield tuple(r) == want, '%s wanted %s' % (tuple(r), want)
+def t_crate():
+    """a crate filled everybody equally; it has four charges, and the Veteran and an Ogryn without a frag come first"""
+    rt, g = arena()
+    for ok, info in crate_cases(rt, g.M): check('a crate goes to the Ogryn without a frag, the Veteran, the Skitarius', ok, info)
 def t_chordclaw():
     """the Chordclaw stayed in the pocket on a boss, and struck whatever stood nearest instead of the elite beside it"""
     from h40 import community, builds
