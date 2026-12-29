@@ -56,52 +56,59 @@ A second player of a class, or a missing class, is filled by who suits best (`A.
 
 ## How it was fitted, and how well it matches
 
-Real players: 300 rank-40 missions, 1,074 player runs over 5 minutes (community dump). Simulated: 189 missions of real community teams
-with random skill and coordination, 2026-12-29 (`diag/validate.py`), in three batches of 63 whose settings differ slightly. The first
-table shows the last batch (final settings), except minutes and wins, which like the second table use all 189.
+Real players: 300 rank-40 missions, 1,074 player runs over 5 minutes (community dump). Simulated: 122 missions of real community teams
+with random skill and coordination, 2026-12-29 (`diag/validate.py`), final settings, two batches; the second was played only after the
+settings were fixed.
 
-Fitted by hand on totals only: `press`, walking speeds, `bypass`, station places, the strength of the two dials, and the typical player's
-dodge and reaction values. **Nothing was fitted per class, weapon or talent.**
+Fitted by hand on totals only: `press`, walking speeds, `bypass`, station places, the strength of the two dials (from how much players
+differ inside a team and teams from each other, `diag/spread.py`), how long an ability lies ready, and the typical player's dodge and
+reaction values. **Nothing was fitted per class, weapon or talent.**
 
 | per player and minute | sim | real |
 |---|---|---|
-| kills, 10/25/50/75/90% of players | 8 / 14 / 20 / 28 / 37 | 8 / 12 / 19 / 27 / 39 |
-| health lost, same | 4 / 11 / 23 / 49 / 88 | 10 / 15 / 23 / 35 / 52 |
-| elites / specials killed | 3.9 / 2.2 | 3.7 / 2.4 |
-| caught by mutant / hound / trapper | 0.10 / 0.05 / 0.04 | 0.12 / 0.04 / 0.03 |
-| downs from bullets / elite melee / horde / bosses / fire | 29 / 22 / 10 / 20 / 8% | 36 / 25 / 15 / 13 / 8% |
-| minutes until a lost run ends (runs over 5 min) | 12.8 | 13.6 |
-| **runs won** | **12%** | **33%** |
+| kills, 10/25/50/75/90% of players | 12 / 17 / 22 / 29 / 38 | 8 / 12 / 19 / 27 / 39 |
+| health lost, same | 8 / 11 / 19 / 34 / 52 | 10 / 15 / 23 / 35 / 52 |
+| damage (thousand), same | 22 / 29 / 38 / 48 / 60 | 13 / 20 / 29 / 40 / 54 |
+| elites / specials killed | 3.9 / 2.3 | 3.2 / 2.1 |
+| abilities used | 1.3 | 1.1 |
+| deaths, median / 90% | 0.06 / 0.22 | 0.05 / 0.16 |
+| caught by mutant / hound / trapper | 0.09 / 0.07 / 0.05 | 0.12 / 0.04 / 0.03 |
+| downs from bullets / elite melee / horde / bosses / fire | 31 / 19 / 10 / 19 / 9% | 36 / 25 / 15 / 13 / 8% |
+| minutes until a lost run ends (runs over 5 min) | 13.7 | 13.6 |
+| minutes a won run takes | 39 | 33 |
+| **runs won (runs over 5 min)** | **36%** | **33%** |
 
 How well differences between groups come out (r = correlation with the real medians, 1 = perfect):
 
-| | 8 classes | 38 class + melee weapon | 29 class + ranged weapon |
+| | 8 classes | 35 class + melee weapon | 28 class + ranged weapon |
 |---|---|---|---|
-| health lost | 0.92 | 0.56 | 0.74 |
-| melee damage | 0.89 | 0.73 | 0.85 |
-| ranged damage | 0.99 | 0.81 | 0.80 |
-| elite kills | 0.68 | 0.54 | 0.48 |
-| all damage | 0.42 | 0.47 | 0.42 |
-| special kills | 0.0 | 0.1 | 0.1 |
+| all damage | 0.76 | 0.67 | 0.67 |
+| melee damage | 0.93 | 0.74 | 0.87 |
+| ranged damage | 0.99 | 0.77 | 0.76 |
+| elite kills | 0.71 | 0.64 | 0.65 |
+| special kills | 0.27 | 0.30 | 0.30 |
+| health lost | 0.52 | 0.30 | 0.41 |
 
-Real winning teams get further in the sim than real losing teams (42% against 34% of the map; the right one of a pair is ahead 59% of
-the time, 50% would be chance). Builds alone say little about who wins; skill says more.
+Real winning teams get further in the sim than real losing teams (64% against 50% of the map; the right one of a pair is ahead 61% of the
+time, 50% would be chance).
 
-The comparison itself was checked on 2026-12-29 (42 missions per build, skill +1): the same Skitarius build without blessings, perks and
-curios came out clearly worse (8 points less of the mission, 5 minutes less survival, 20% less damage, more downs).
+The comparison itself was checked on 2026-12-29 (59 missions per build, skill +1): against the better of two real Skitarius builds, a copy
+of the other one without blessings, perks and curios came out clearly worse in every respect that matters.
 
 ## Limits
 
-- **Wins are too rare** (12% against 33%), and downs and deaths 30-60% too frequent. Read differences between builds, not absolute chances.
-- **Some classes deal too much damage**: Skitarius and Arbites by about 65-80%, Ogryn 50%, Hive Scum and Veteran 35%. Psykers deal about
-  25% too little; Zealot and Sister are within about 12%. Comparisons inside one class are safer than across classes.
-- Special kills per class say nothing yet (the agent's target choice is too uniform).
-- Health lost varies more between simulated players than between real ones.
+- **Everybody deals about 30% too much damage**, some classes more: Arbites +63%, Ogryn +47%, Hive Scum +40%, Skitarius +39%, Veteran +38%;
+  Sister +17%, Zealot +12%, Psyker -7%. Comparisons inside one class are safer than across classes.
+- **The coordination dial is an assumption.** At +2 typical players won 60-70% of their runs, before the dials were made gentler; nothing
+  in the data says how good real groups at +2 are. Team roles alone made no measurable difference (45 missions: 81% against 83% of the map).
+- All simulated teams kill at the same pace; real ones differ a lot (`diag/spread.py`). Won runs take 6 minutes longer than real ones.
+- Health lost per class and weapon is only roughly right.
 - `press` is low (0.17: an enemy with a chance to strike takes one in six). It stands for everything the corridor leaves out: doors, ledges,
   detours, crowding, target changes. Builds that live off specific terrain or positions cannot be judged.
-- Not simulated: barrels and other hazards, stims other than corruption, the Sister's buff-drone pulses, friendly blocking of shots.
-- Objective timing is assumed (`missions.py`, `ARENAS`). Specials arrive roughly right, poxbursters a little too often.
-- Runs with the same seed are not identical, only statistically the same.
+- Not simulated: barrels and other hazards, stims other than corruption, the Sister's buff-drone pulses, friendly blocking of shots, dashes
+  (Chordclaw, syringe and charges strike without the leap).
+- Objective timing is assumed (`missions.py`, `ARENAS`). Trappers, mutants and hounds arrive a little too rarely in long runs.
+- Runs with the same seed are not identical, only statistically the same. Very rarely a mission never ends; it is given up and reported.
 
 ## Where it runs
 
@@ -133,7 +140,8 @@ outside the repository. The workflow starts by hand only, and only its unlock an
     py -3.13 -E tests/test_core.py [orders|spawner|builds|damage]     # local, 10-60 s each
 
 `tests/test_fight.py` guards the mistakes found while building this: enemies freezing 5-7 m away, suppressed shooters staying awake for
-good, kills giving no toughness and no kill talents, slides not counting as dodges, unpaired comparisons.
+good, kills giving no toughness and no kill talents, slides not counting as dodges, unpaired comparisons, abilities that never go off, and
+a rescue taking 35% of the maximum health away every time.
 
 ## Files
 
