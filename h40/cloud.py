@@ -27,7 +27,7 @@ def work(mode):
                 print(said, flush=True)
         if spec.get('compare'):
             from . import compare
-            J = compare.jobs(spec['compare'], **{k: v for k, v in spec.items() if k not in ('compare', 'names')}); todo = [j for x, j in enumerate(J) if j['tag']['k'] % n == i]
+            J = compare.jobs(spec['compare'], **{k: v for k, v in spec.items() if k not in ('compare', 'names', 'budget')}); J.sort(key=lambda j: j['tag']['config']); todo = J[len(J) * i // n:len(J) * (i + 1) // n] if len(spec['compare']) > 5 else [j for j in J if j['tag']['k'] % n == i]      # many builds: a machine keeps to one or two, since every new one is benched first
         for c, o in enumerate(spec.get('configs', [])):
             o = dict(o); J = calib.jobs(spec['n'], maxt=o.pop('maxt', spec.get('maxt', 3600.)), seed=o.pop('seed', spec.get('seed', 1)), **o)
             for k, j in enumerate(J):
