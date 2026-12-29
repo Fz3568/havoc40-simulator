@@ -65,6 +65,7 @@ function A.role(u)
 	if u.policy then for _, r in ipairs(u.policy.ranged) do if r.class.special and r.class.special[1] > gs then gs = r.class.special[1] end end end
 	u.marksman = min(1, gs / max(1, best.melee))
 	u.crowd_value = max(best.melee, best.ranged)
+	u.crowd_gun = best.ranged >= 0.8 * best.melee                -- flamers and the like: drawn for a horde on its way, not only for single targets
 	-- how much the build is made for bosses: the best it does to one against the best it does to a horde. Its owner goes for them
 	local bv = 0
 	if u.policy then for _, g in ipairs({ "melee", "ranged" }) do for _, r in ipairs(u.policy[g]) do local c = r.class.monster if c then bv = max(bv, c[1] / (1 + 3.5 * (c[6] or 0))) end end end end
@@ -422,6 +423,13 @@ local function decide(u, t)
 			use(u, "slot_primary", row, mt, t)
 			return
 		end
+	end
+	-- a horde walking up is what a flamer is carried for
+	if u.role == "melee" and u.crowd_gun and not u.caster and (u.crowd or 0) >= 6 and u.close <= 1 and u.nearest and u.nearest_d > 1.8 and u.nearest_d < 9 and ammo > 0.1 and clip > 0 and hot < 0.8 and not u.in_cover then
+		for k in pairs(mix) do mix[k] = nil end
+		mix.horde = 1
+		local row = best_row(u, "ranged", mix, u.nearest_d < 4)
+		if row then use(u, "slot_secondary", row, u.nearest, t) return end
 	end
 	-- blade fighters draw the gun for what matters or while nothing is near, not for every rifleman
 	if tgt and u.role == "melee" and not u.caster and u.slot ~= "slot_secondary" and (danger(tgt) < 5 and u.nearest_d < 11 or u.nearest_d < 5 and (u.crowd or 0) >= 3) then tgt = nil end

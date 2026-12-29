@@ -66,7 +66,7 @@ SETMOD("scripts/extension_systems/weapon/actions/utilities/sweep_spline_exported
 PhysicsWorld.start_reusing_sweep_tables, PhysicsWorld.stop_reusing_sweep_tables = NOP, NOP
 local Sweep = require("scripts/extension_systems/weapon/actions/action_sweep")
 -- half-angle and reach of a swing, from its animation name and the weapon's own range modifier
-D.SWEEP_REACH = 2.7                                          -- metres from the body to the tip of an ordinary weapon at full stretch
+D.SWEEP_REACH = 2.1                                          -- metres from the body to the tip of an ordinary weapon: the first row, hardly ever the second
 local shape_of = {}
 local function swing_shape(a)
 	local s = shape_of[a]
