@@ -66,6 +66,9 @@ function A.role(u)
 	u.marksman = min(1, gs / max(1, best.melee))
 	u.crowd_value = max(best.melee, best.ranged)
 	u.crowd_gun = best.ranged >= 0.8 * best.melee                -- flamers and the like: drawn for a horde on its way, not only for single targets
+	-- what gun and blade do to a boss
+	local function against(g, cls) local v = 0 if u.policy then for _, r in ipairs(u.policy[g]) do local c = r.class[cls] if c then v = max(v, c[1] / (1 + 3.5 * (c[6] or 0))) end end end return v end
+	u.boss_gun = against("ranged", "near_monster") > 0.9 * against("melee", "monster")
 	-- how much the build is made for bosses: the best it does to one against the best it does to a horde. Its owner goes for them
 	local bv = 0
 	if u.policy then for _, g in ipairs({ "melee", "ranged" }) do for _, r in ipairs(u.policy[g]) do local c = r.class.monster if c then bv = max(bv, c[1] / (1 + 3.5 * (c[6] or 0))) end end end end
@@ -404,6 +407,14 @@ local function decide(u, t)
 		u.vent = true
 		return
 	end
+	-- a boss in range and a gun that hurts it more than the blade does: that is what the ammunition was saved for
+	if u.boss_gun and not u.caster and u.boss and HEALTH_ALIVE[u.boss] and u.close <= 3 and ammo > 0.02 and clip > 0 and hot < 0.8 and not u.reloading and not u.in_cover then
+		for k in pairs(mix) do mix[k] = nil end
+		mix.monster = 1
+		local row = best_row(u, "ranged", mix, u.boss_d < 5)
+		local short = row and row.class.special[1] < 0.35 * row.class.near_horde[1]
+		if row and u.boss_d < (short and 8 or 18) and not u.boss.masked and W.visible_between(u.pos.x, u.boss.pos.x) then use(u, "slot_secondary", row, u.boss, t) return end
+	end
 	if locked and not (urgent and u.close <= 1) then
 		local m = mix_near(u)
 		local row, v = best_row(u, "melee", m, true)
@@ -413,7 +424,9 @@ local function decide(u, t)
 			local cost = (rr.class.near_horde or rr.class.horde)[4]
 			local scarce = cost > 0.01 and (0.45 + 0.45 * ammo) or 0.85
 			local drawn = u.slot == "slot_secondary" and t < (u.swap_ok or 0) and u.close <= 3      -- just drawn: it is used before it goes away again
-			if drawn or u.caster or rv * scarce * (u.role == "ranged" and 1 or 0.8) > v * 1.15 then use(u, "slot_secondary", rr, mt or tgt, t) return end
+			-- scarce ammunition is not spent on a plain horde by somebody who fights with a blade
+			local plain = cost > 0.01 and u.role == "melee" and u.elites == 0 and ammo < 0.6 and u.tough:current_toughness_percent() > 0.3
+			if drawn or u.caster or not plain and rv * scarce * (u.role == "ranged" and 1 or 0.8) > v * 1.15 then use(u, "slot_secondary", rr, mt or tgt, t) return end
 		end
 		if row and mt then
 			if u.slot == "slot_primary" and u.row and random() < sk.sloppy * 0.3 then return end
@@ -425,7 +438,7 @@ local function decide(u, t)
 		end
 	end
 	-- a horde walking up is what a flamer is carried for
-	if u.role == "melee" and u.crowd_gun and not u.caster and (u.crowd or 0) >= 6 and u.close <= 1 and u.nearest and u.nearest_d > 1.8 and u.nearest_d < 9 and ammo > 0.1 and clip > 0 and hot < 0.8 and not u.in_cover then
+	if u.role == "melee" and u.crowd_gun and not u.caster and (u.crowd or 0) >= 6 and u.close <= 1 and u.nearest and u.nearest_d > 1.8 and u.nearest_d < 9 and ammo > 0.35 and clip > 0 and hot < 0.8 and not u.in_cover then
 		for k in pairs(mix) do mix[k] = nil end
 		mix.horde = 1
 		local row = best_row(u, "ranged", mix, u.nearest_d < 4)
