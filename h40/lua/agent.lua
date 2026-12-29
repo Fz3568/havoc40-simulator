@@ -41,7 +41,7 @@ local function resolve(tbl, z, over)
 end
 function A.setup(u, build)
 	u.z, u.zc = build.skill or 0, W.spec.coordination or 0
-	u.sk, u.co = resolve(A.SKILL, u.z, build.skill_values), resolve(A.COORD, u.zc, W.spec.cfg.coord_values)
+	u.sk, u.co = resolve(A.SKILL, u.z, build.skill_values or W.spec.cfg.skill_values), resolve(A.COORD, u.zc, W.spec.cfg.coord_values)
 	u.skill = u.sk
 	u.old_targets = W.spec.cfg.old_targets
 	u.policy = build.policy
@@ -217,7 +217,9 @@ local function by_duty(u, e, w)
 	local boss = e.breed.tags.monster or e.kind == "captain"
 	local m = f[e.breed.name] or boss and f.boss or w <= 1 and f.lesser or f.other or 1
 	if (u.duty == "guard" or u.duty == "boss") and not boss and at_mates(u, e) then m = m * (u.duty == "guard" and 2 or 1.5) end
-	return 1 + (m - 1) * u.co.roles
+	local r = u.co.roles
+	if u.caster and u.duty == "horde" and r < 0.4 then r = 0.4 end      -- staffs are crowd weapons in any group: real Psykers put 41% of their damage into the horde
+	return 1 + (m - 1) * r
 end
 local BLAST = 6.5                                            -- a burster's explosion reaches 6 m
 local function blast_hits_mates(u, e)

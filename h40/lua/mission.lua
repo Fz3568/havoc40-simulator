@@ -97,9 +97,10 @@ local function setup_supplies()
 	for i, a in ipairs(W.arenas) do W.stations[i] = { x = max(5, a.x - 18), charges = W.cfg.station_charges } end
 	for _, f in ipairs(W.cfg.stations_at) do W.stations[#W.stations + 1] = { x = f * L, charges = W.cfg.station_charges } end
 end
-local function give_ammo(u, share)
+local function clip_size(s) local n = 0 for _, v in pairs(s.max_ammunition_clip or {}) do if type(v) == "number" then n = n + v end end return n end
+local function give_ammo(u, share)                            -- a share of everything the weapon can hold, as the pickups count it
 	local s = u.ud:write_component("slot_secondary")
-	if (s.max_ammunition_reserve or 0) > 0 then s.current_ammunition_reserve = min(s.max_ammunition_reserve, s.current_ammunition_reserve + math.ceil(s.max_ammunition_reserve * share)) end
+	if (s.max_ammunition_reserve or 0) > 0 then s.current_ammunition_reserve = min(s.max_ammunition_reserve, s.current_ammunition_reserve + math.ceil((s.max_ammunition_reserve + clip_size(s)) * share)) end
 end
 local function neediest(f)
 	local best, bv
@@ -112,7 +113,6 @@ local function take(s)
 		-- a sharing group hands it to whoever needs it most; otherwise whoever walks past takes it
 		local u = random() < W.players[1].co.share + 0.2 and neediest(function (p) return (A.ammo_left(p)) end) or W.players[random(#W.players)]
 		if u and not u.gone then give_ammo(u, Clips[s.name].ammunition_percentage * mod) end
-	elseif s.name == "ammo_cache_pocketable" then for i = 1, #W.players do give_ammo(W.players[i], 0.5) end
 	elseif s.name == "small_grenade" then
 		local u = neediest(function (p) if not p.blitz or p.ability:max_ability_charges("grenade_ability") == 0 then return 99 end return p.ability:remaining_ability_charges("grenade_ability") / max(1, p.ability:max_ability_charges("grenade_ability")) end)
 		if u and u.blitz then u.ability:restore_ability_charge("grenade_ability", 1) end
@@ -126,6 +126,17 @@ local function supplies(t, calm)
 		W.next_supply = W.next_supply + 1
 	end
 	if not calm then return end
+	if (W.bag.ammo_cache_pocketable or 0) > 0 then               -- an ammo crate fills everybody up; it is put down once somebody who lives off the gun runs low
+		for i = 1, #W.players do
+			local u = W.players[i]
+			if not u.gone and u.role == "ranged" and A.ammo_left(u) < 0.35 or not u.gone and A.ammo_left(u) < 0.12 then
+				W.bag.ammo_cache_pocketable = W.bag.ammo_cache_pocketable - 1
+				local mod = Managers.state.difficulty.get_ammo_modifier and Managers.state.difficulty:get_ammo_modifier() or 1
+				for j = 1, #W.players do if not W.players[j].gone then give_ammo(W.players[j], mod) end end
+				break
+			end
+		end
+	end
 	if (W.bag.medical_crate_pocketable or 0) > 0 then
 		local hurt = 0
 		for i = 1, #W.players do local u = W.players[i] if not u.gone and u.health:current_health_percent() < 0.6 then hurt = hurt + 1 end end
