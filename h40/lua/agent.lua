@@ -522,7 +522,7 @@ local function press_attack(u, t)
 			return
 		end
 		if u.vent then
-			if heat(u) < (u.caster and u.close >= 1 and 0.4 or 0.12) or u.close >= (u.caster and 5 or 2) then u.vent = nil q.weapon_action = nil if u.input.last == "vent" then u.input:press("weapon_action", "vent_release", "vent_release") end return end
+			if heat(u) < (u.caster and u.pack > 0 and 0.5 or 0.12) or u.close >= (u.caster and 5 or 2) then u.vent = nil q.weapon_action = nil if u.input.last == "vent" then u.input:press("weapon_action", "vent_release", "vent_release") end return end
 			if not q.weapon_action and not u.ud:read_component("weapon_action").current_action_name:find("vent") then u.input:press("weapon_action", "vent", "vent") end
 			return
 		end
@@ -805,7 +805,7 @@ local function move(u, t, dt)
 			if u.tough:current_toughness_percent() > 0.2 or e.gun then step(u, e.pos.x, e.pos.y, v, dt, 1.9) end
 		end
 		-- somebody built for bosses walks over to one
-		if u.boss and HEALTH_ALIVE[u.boss] and u.boss_pull >= 1.5 and u.role == "melee" and u.boss_d > 2.6 and u.close <= 2 and tp > 0.35 and not W.anchor.fall_back then step(u, u.boss.pos.x, u.boss.pos.y, v, dt, 2.2) end
+		if u.boss and HEALTH_ALIVE[u.boss] and u.boss_pull >= 1.5 and u.role == "melee" and u.boss_d > 2.6 and u.close <= 4 and tp > 0.2 and not W.anchor.fall_back then step(u, u.boss.pos.x, u.boss.pos.y, v, dt, 2.2) end
 		-- shooters left standing are run down: melee fighters go all the way, the others to a sure distance
 		local hunting
 		if u.gunner and HEALTH_ALIVE[u.gunner] and (u.crowd or 0) <= 3 and u.close == 0 and not u.in_cover and not W.anchor.fall_back and u.health:current_health_percent() > 0.3 and u.tough:current_toughness_percent() > 0.35 then
