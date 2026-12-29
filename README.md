@@ -109,7 +109,7 @@ with `all_damage` (added when the data is loaded).
   players' skill is unknown. Use it to compare builds in the same seat, not to predict who wins.
 - Classes miss real damage by 10 to 20% on average, depending on the batch. In the last one: Ogryn +17%, Veteran +12%, Skitarius +11%,
   Arbites +6%, Psyker -5%, Sister -15%, Hive Scum -18%, Zealot -23%. Comparisons inside one class are safer than across classes.
-- Weapons furthest off (`diag/weapfit.py`): **thunder hammer about -40%** (its owners hunt bosses far better than the simulated ones),
+- Weapons furthest off (`diag/weapfit.py`): **thunder hammer -23 to -47%** (its owners hunt bosses far better than the simulated ones),
   lightning staff -27 to -42%, flamers and needle pistol about -20%; Ogryn's grenade launchers +30 to +75% and shields about +40%.
 - **Survival by class and weapon is only roughly right**; do not rank builds by health lost alone.
 - **The coordination dial is an assumption.** Nothing in the data says how good real groups at +2 are. Team roles alone made no
