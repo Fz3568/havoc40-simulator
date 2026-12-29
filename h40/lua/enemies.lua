@@ -390,7 +390,7 @@ function E.interrupt(e, why)
 end
 
 -- An opening is not always an attack. Doorways, ledges, furniture, bodies in the way, detours and hesitation are not in this arena;
--- cfg.press says how often an enemy that could strike really does (melee, ranged, hazard = grenades and flames, grab). Fitted to the
+-- cfg.press says how often an enemy that could strike really does (melee, elite, boss, ranged, hazard = grenades and flames, grab). Fitted to the
 -- health real rank-40 players lose and to what costs them that health (h40/calib.py).
 -- A better player gives fewer openings, and so does a group that covers each other's backs (cfg.opening_skill / opening_coord).
 local function opening(kind, target)
@@ -864,7 +864,7 @@ local function melee(e, t, dt, d)
 		local list = near and e.moves.stand or e.moves.move
 		if (near or d < 4.2) and #list > 0 and (not e.breed.attack_intensity_cooldowns or AttackIntensity.minion_can_attack(e, e.breed.attack_intensity_cooldowns[kind] and kind or "melee", tg)) then
 			local m = pick_move(list, near and d or 0, e)
-			if m then if opening("melee", tg) then return E.start_attack(e, m, tg, t) end e.next_try = t + 0.5 + 1.2 * random() return walk(e, sx, sy, e.speed, dt, 0.15) end
+			if m then if opening((e.breed.tags.monster or e.kind == "captain") and "boss" or e.breed.tags.elite and "elite" or "melee", tg) then return E.start_attack(e, m, tg, t) end e.next_try = t + 0.5 + 1.2 * random() return walk(e, sx, sy, e.speed, dt, 0.15) end
 		end
 		e.next_try = t + 0.1
 	end

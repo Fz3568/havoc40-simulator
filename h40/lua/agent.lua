@@ -19,7 +19,7 @@ A.SKILL = {
 	react = { .30, -.16, "x" },                              -- seconds from an attack starting to answering it
 	avoid_light = { .93, .60, "p" }, avoid_heavy = { .965, .65, "p" }, avoid_grab = { .965, .6, "p" }, avoid_shot = { .88, .55, "p" }, avoid_blast = { .97, .6, "p" }, avoid_sniper = { .96, .6, "p" },
 	idle = { .35, -.30, "x" },                               -- seconds lost between one attack sequence and the next
-	burst = { 4.5, .15, "x" }, rest = { 2.6, -.25, "x" },    -- swings in a row, then seconds of dodging, backing off and looking round before the next: real melee comes in bursts
+	burst = { 4.5, .15, "x" }, rest = { 1.8, -.25, "x" },    -- swings in a row, then seconds of dodging, backing off and looking round before the next: real melee comes in bursts
 	sloppy = { .30, -.40, "x" },                             -- share of time spent on a worse attack than the best known one
 	priority = { .70, .60, "p" },                            -- picks the most pressing target over the nearest one
 	reach = { 11, .22, "x" },                                -- metres over which attention fades: what is close comes first
