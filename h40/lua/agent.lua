@@ -65,7 +65,7 @@ function A.role(u)
 	if u.policy then for _, r in ipairs(u.policy.ranged) do if r.class.special and r.class.special[1] > gs then gs = r.class.special[1] end end end
 	u.marksman = min(1, gs / max(1, best.melee))
 	u.crowd_value = max(best.melee, best.ranged)
-	return best.ranged > best.melee * 1.8 and "ranged" or "melee"
+	return (best.ranged > best.melee * 1.8 or u.marksman >= 0.6) and "ranged" or "melee"      -- a good rifle is played as a rifle, though a blade clears hordes faster
 end
 
 ---------------------------------------------------------------- abilities and blitzes as button sequences
