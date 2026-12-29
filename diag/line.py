@@ -1,0 +1,11 @@
+"""Timeline of a mission: progress, threat, what is awake and how far, hands and ammunition.  diag/line.py jobs maxt cfg (every: seconds)"""
+import sys,json,collections; sys.path.insert(0,'.'); sys.stdout.reconfigure(encoding='utf-8')
+from h40 import sim,calib,runtime
+cfg=json.loads(sys.argv[3]); ev=cfg.pop('every',15); rt=sim.new(); g=rt.globals(); J=calib.jobs(60,1,skill=cfg.pop('skill',0)); rt.execute('M.probe_every=%d'%(ev*20))
+rt.execute('''function LN(x) local o={} for i=1,4 do local u=W.players[i] local a,c=A.ammo_left(u) o[i]=string.format("%s%2.0f%% a%.0f%%/%.0f %s%s",u.downed and "DOWN" or u.gone and "DEAD" or u.disabled and "held" or u.using and "use " or u.helping and "help" or u.in_cover and "covr" or u.reloading and "load" or u.vent and "vent" or u.casting and "cast" or "    ",u.health:current_health_percent()*100,a*100,c*10,(u.slot or ""):sub(6,8),u.target and (" >"..u.target.breed.name:gsub("%w+_","",1):sub(1,9)..string.format("@%.0f",E.dist(u,u.target))) or " -") end
+ local c={} for i=1,#W.enemies do local e=W.enemies[i] if HEALTH_ALIVE[e] and e.kind~="passive" then local aw=e.bb.perception.aggro_state=="aggroed" local d=e.pos.x-x local k=(aw and "" or "z:")..e.breed.name:gsub("renegade_","r_"):gsub("chaos_","c_"):gsub("cultist_","k_")..(math.abs(d)<10 and "" or d>0 and (d<30 and "+" or "++") or (d>-30 and "-" or "--")) if aw or d<30 and d>-10 then c[k]=(c[k] or 0)+1 end end end
+ local l={} for k,v in pairs(c) do l[#l+1]={k,v} end table.sort(l,function(a,b) return a[2]>b[2] end) local s="" for i=1,math.min(9,#l) do s=s..l[i][1]..":"..l[i][2].." " end
+ return table.concat(o," | ").." || "..s.." hold="..tostring(W.held_since and math.floor(W.t-W.held_since)).." fb="..tostring(W.anchor.fall_back and math.floor(W.anchor.fall_back)).." arena="..tostring(W.arena and W.arena.name or nil).." push="..tostring(W.push_to and math.floor(W.push_to)) end''')
+for k in [int(x) for x in sys.argv[1].split(',')]:
+    j=J[k]; print('##',k,[b['archetype'][:3]+'/'+b['melee']['template']+'/'+b['ranged']['template'] for b in j['team']],flush=True)
+    r=sim.run(rt,j['team'],j['order'],j['seed'],cfg=cfg,maxt=float(sys.argv[2]),probe=lambda t,x,th,n: print('%4.0f x%4.0f th%3.0f aw%3.0f '%(t,x,th,n)+g.LN(x))); print(r['result'],round(r['time']))

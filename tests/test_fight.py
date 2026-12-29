@@ -1,0 +1,69 @@
+"""Checks of the fight layer. Each one guards against a mistake that was really made and found.   python -E tests/test_fight.py [name ...]"""
+import os, sys, time; sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))); sys.stdout.reconfigure(encoding='utf-8')
+from h40 import sim, calib, runtime, policy, compare, missions, havoc
+bad = 0
+def check(name, ok, detail=''):
+    global bad; bad += not ok; print('%s  %s %s' % ('ok  ' if ok else 'FAIL', name, detail), flush=True)
+_rt = None
+def arena():
+    """one community veteran and ogryn on an empty stretch of map"""
+    global _rt
+    if _rt is None: _rt = sim.new()
+    j = calib.jobs(1, 3)[0]; team = sim.prepare(_rt, j['team']); o = havoc.parse(j['order']); spec = dict(seed=5, cfg=dict(sim.CFG, press=None, bypass=None, clutter=0), level=missions.level(o['mission']), havoc_data=j['order'], mission=o['mission'], challenge=5, resistance=5, arenas=[], players=team, coordination=0)
+    g = _rt.globals(); g.W.new_mission(runtime.lua(_rt, spec)); g.M.setup(); return _rt, g
+STEP = '''function STEP(secs, think) local t0 = W.t W.dt = 0.05 while W.t - t0 < secs do W.t = math.floor((W.t + 0.05) * 20 + 0.5) / 20 if think then for i = 1, #W.players do A.think(W.players[i], 0.05, W.t) end end for i = 1, #W.players do PL.frame(W.players[i], 0.05, W.t) end E.update(0.05, W.t) T.update(0.05, W.t) W.sweep() end end
+function FOE(breed, dx, dy) for i = 1, #W.players do local p = W.players[i] p.pos.x, p.pos.y = 60 + i * 0.01, i * 30 - 30 if i > 1 then p.gone = true end end return Managers.state.minion_spawn:spawn_minion(breed, Vector3(60 + dx, dy or 0, 0), Quaternion.identity(), 2, { optional_aggro_state = "aggroed", optional_target_unit = W.players[1] }) end'''
+def t_reach():
+    """enemies were frozen between 5 and 7 m from their target"""
+    rt, g = arena(); rt.execute(STEP); r = rt.eval('function() local out = {} for i, d in ipairs({ 5.2, 6, 6.8, 9, 15 }) do local e = FOE("chaos_armored_infected", d) STEP(d > 10 and 14 or 6) out[i] = E.dist(e, W.players[1]) W.kill(e) W.sweep() end return unpack(out) end')()
+    check('a horde enemy walks up from any distance', all(x < 3.2 for x in r), str([round(x, 1) for x in r]))
+def t_suppressed():
+    """suppressed shooters beyond 30 m never recovered and stayed awake for the rest of the mission"""
+    rt, g = arena(); rt.execute(STEP); r = rt.eval('function() local e = FOE("renegade_gunner", 45) e.bb.suppression.suppress_value, e.bb.suppression.is_suppressed = 20, true STEP(25) return e.bb.suppression.is_suppressed, E.dist(e, W.players[1]) end')()
+    check('a suppressed gunner far away recovers and comes back', not r[0] and r[1] < 45, str(r))
+def t_twins():
+    """twin captains turned untouchable at a quarter of their health but never left"""
+    rt, g = arena(); rt.execute(STEP); r = rt.eval('function() local e = FOE("renegade_twin_captain", 8) e.bb.behavior.should_disappear = true e.health:set_invulnerable(true) STEP(3) return HEALTH_ALIVE[e] == nil, W.players[1].stat.kills end')()
+    check('a beaten twin captain leaves, and is nobody\'s kill', r[0] and r[1] == 0, str(r))
+def t_shield():
+    """the twins' shield could never be broken, so their health could not be touched"""
+    rt, g = arena(); rt.execute(STEP); r = rt.eval('function() local e = FOE("renegade_twin_captain", 25) local T = e.toughness T:set_toughness_damage(0) T:add_damage(1e6, nil, nil, { name = "x" }, "melee", Vector3(1, 0, 0)) local held = T:current_toughness_percent() > 0 STEP(1) return held, T:current_toughness_percent() end')()
+    check('a twin captain\'s shield breaks', r[1] <= 0, str(r))
+def t_kill():
+    """killing blows gave no toughness and set off no kill talents"""
+    rt, g = arena(); rt.execute(STEP); r = rt.eval('''function() local u = W.players[1] local e = FOE("chaos_newly_infected", 1.8) u.tough._toughness_damage = u.tough:max_toughness() * 0.9 local before = u.tough:remaining_toughness() local deaths = 0
+      local add = u.buffs.add_proc_event u.buffs.add_proc_event = function(s, ev, p) if p and p.dying_unit == e then deaths = deaths + 1 end return add(s, ev, p) end
+      local acts, names = u.weapon_ext._weapons.slot_primary.weapon_template.actions, {} for n, a in pairs(acts) do if a.kind == "sweep" and a.damage_profile then names[#names + 1] = n end end table.sort(names)
+      require("scripts/utilities/attack/attack").execute(e, acts[names[1]].damage_profile, "power_level", 60000, "hit_world_position", e.pos, "attack_direction", Vector3(1, 0, 0), "attack_type", "melee", "attacking_unit", u, "hit_zone_name", "torso", "damage_type", "metal_slashing_light")
+      return HEALTH_ALIVE[e] == nil, u.tough:remaining_toughness() - before, deaths end''')()
+    check('a melee kill restores toughness', r[0] and r[1] > 0, 'dead %s, +%.1f' % (r[0], r[1])); check('the kill reaches the players\' talents', r[2] >= 1, '%d notices' % r[2])
+def t_slide():
+    """sliding and sideways sprinting did not count as avoiding fire"""
+    rt, g = arena(); r = rt.eval('function() local D = require("scripts/extension_systems/character_state_machine/character_states/utilities/dodge") local u = W.players[1] u.target = nil u.slide_until = W.t + 1 A.think(u, 0.05, W.t) local a = D.is_dodging(u, "ranged") return a and true or false, D.is_dodging(u, "melee") and true or false, u.mv.method end')()
+    check('a slide avoids bullets, not blades', r[0] and not r[1], str(r))
+def t_fast():
+    """the fast buff summing gives exactly what the game's own routine gives"""
+    rt, g = arena(); j = calib.jobs(6, 8)[2]; rt.execute('''FD_N, FD_BAD = 0, "" local old = FAST.rebuild local cls = { require("scripts/extension_systems/buff/player_unit_buff_extension"), require("scripts/extension_systems/buff/minion_buff_extension") } local k = 0
+      for _, C in ipairs(cls) do local mine = C._update_stat_buffs_and_keywords C._update_stat_buffs_and_keywords = function(self, t, r) k = k + 1 if k % 199 ~= 0 then return mine(self, t, r) end
+        -- some buffs move a little with every evaluation, so the fast sum must lie between the game's own sums taken before and after it
+        local function sums(f) f(self, t, r) local a = {} for key in pairs(self._stat_buffs._modified_stats) do a[key] = self._stat_buffs[key] end return a end
+        local a, b, c = sums(FAST.original), sums(mine), sums(FAST.original) FD_N = FD_N + 1
+        for key, y in pairs(c) do local lo, hi = a[key], y if type(y) == "number" and type(lo) == "number" then if lo > hi then lo, hi = hi, lo end local e = 1e-6 * math.max(1, math.abs(y)) local x = b[key] or 0 if x < lo - e or x > hi + e then FD_BAD = key .. " " .. tostring(x) .. " not in " .. lo .. ".." .. hi end end end end end''')
+    sim.run(rt, j['team'], j['order'], j['seed'], maxt=150.); check('fast buff sums equal the game\'s', g.FD_BAD == '' and g.FD_N > 50, '%d comparisons %s' % (g.FD_N, g.FD_BAD)); global _rt; _rt = None
+def t_missions():
+    """whole missions run without errors and stay within bounds"""
+    global _rt; rt = sim.new(); _rt = rt
+    for k, j in enumerate(calib.jobs(4, 11)):
+        r = sim.run(rt, j['team'], j['order'], j['seed'], maxt=240.); P = r['players']; hp = [rt.globals().W.players[i].health for i in range(1, 5)]
+        ok = r['time'] > 30 and all(p['damage'] >= 0 and p['damage'] == p['damage'] and p['kills'] >= 0 for p in P) and all(0 <= h.current_health(h) <= h.max_health(h) + 1e-6 for h in hp) and 0 <= r['x'] <= r['length'] + 1
+        check('mission %d' % k, ok, '%s after %.0f s, %d kills' % (r['result'], r['time'], sum(p['kills'] for p in P)))
+def t_pairs():
+    """both builds of a comparison play the same missions with the same team-mates"""
+    b = calib.jobs(1, 1)[0]['team'][0]; J = compare.jobs([b, dict(b, name='other')], 6, seed=3); A, B = J[::2], J[1::2]
+    check('comparisons are paired', all(x['order'] == y['order'] and x['seed'] == y['seed'] and x['team'][1:] == y['team'][1:] for x, y in zip(A, B)) and len({x['seed'] for x in A}) == 6)
+if __name__ == '__main__':
+    t0 = time.time(); T = {k[2:]: v for k, v in globals().items() if k.startswith('t_')}
+    for n in sys.argv[1:] or T:
+        try: T[n]()
+        except Exception as e: check(n, False, 'ERROR ' + ' / '.join(str(e).split('\n')[:4])[:500])
+    print('%d failed, %.0f s' % (bad, time.time() - t0)); sys.exit(bool(bad))

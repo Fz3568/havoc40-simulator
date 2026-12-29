@@ -1,0 +1,992 @@
+-- Enemy behaviour. Who may attack, when a blow lands, what a dodge or block does, how many shots a gunner fires and how far they
+-- stray all come from the game's own code and action tables. This file supplies walking, choosing the next action, and the
+-- special enemies' grabs, which in the game are spread over behaviour-tree nodes tied to animation and navigation.
+local V3 = Vector3
+E = {}
+local E = E
+local DUMMY = { pos = V3(0, 0, 0) }
+local sqrt, abs, min, max, atan2, floor, cos, sin, pi, random = math.sqrt, math.abs, math.min, math.max, math.atan2, math.floor, math.cos, math.sin, math.pi, math.random
+local rad = math.rad
+local huge = math.huge
+local Actions = require("scripts/settings/breed/breed_actions")
+local MinionAttack = require("scripts/utilities/minion_attack")
+local AttackIntensity = require("scripts/utilities/attack_intensity")
+local Dodge = require("scripts/extension_systems/character_state_machine/character_states/utilities/dodge")
+local Attack = require("scripts/utilities/attack/attack")
+local Explosion = require("scripts/utilities/attack/explosion")
+local HoundSettings = require("scripts/settings/specials/chaos_hound_settings")
+local MDS = require("scripts/settings/difficulty/minion_difficulty_settings")
+local AIM = 1.0
+E.stats = {}
+E.fx = P.inert("minion_fx")
+local function count(k, n) E.stats[k] = (E.stats[k] or 0) + (n or 1) end
+E.count = count
+
+---------------------------------------------------------------- engine questions asked by enemy attacks
+MinionAttack.trigger_shoot_sfx_and_vfx, MinionAttack.trigger_charge_sfx, MinionAttack.trigger_charge_glint, MinionAttack.update_scope_reflection, MinionAttack.check_and_trigger_backstab_sound = NOP, NOP, NOP, NOP, NOP
+require("scripts/utilities/attack/ground_impact").play = NOP
+require("scripts/utilities/minion_visual_loadout").attachment_unit_and_node_from_node_name = function () return E.shooter or DUMMY, 1 end
+Matrix4x4.from_quaternion_position = function (q, p) return { q = q, p = p } end
+local function in_box(pos, q, p, half, pad)
+	local fx, fy = -2 * (q.x * q.y - q.w * q.z), 1 - 2 * (q.x * q.x + q.z * q.z)
+	local l = sqrt(fx * fx + fy * fy)
+	fx, fy = -2 * (q.w * q.z - q.x * q.y) / max(l, 1e-6), fy / max(l, 1e-6)
+	local dx, dy = pos.x - p.x, pos.y - p.y
+	local ahead, side = dx * fx + dy * fy, dx * fy - dy * fx
+	return abs(ahead) <= half.y + pad and abs(side) <= half.x + pad
+end
+math.point_in_box = function (pos, pose, half) return in_box(pos, pose.q, pose.p, half, 0) end
+local enemy_overlap = PhysicsWorld.immediate_overlap
+PhysicsWorld.immediate_overlap = function (w, ...)
+	if not E.attacker then return enemy_overlap(w, ...) end
+	local a = { ... }
+	local pos, rot, size
+	for i = 1, #a - 1 do if a[i] == "position" then pos = a[i + 1] elseif a[i] == "size" then size = a[i + 1] elseif a[i] == "rotation" then rot = a[i + 1] end end
+	local out, n = {}, 0
+	for i = 1, #W.players do
+		local p = W.players[i]
+		if HEALTH_ALIVE[p] and in_box(p.pos, rot or Quaternion.identity(), pos, size, 0.35) then n = n + 1 out[n] = D.actor(p, "torso") end
+	end
+	return out, n
+end
+local enemy_query = Broadphase.query
+Broadphase.query = function (b, pos, radius, out, names)
+	local heroes, villains = false, true
+	if names then
+		if type(names) == "string" then heroes, villains = names == "heroes", names == "villains" else villains = false for k, v in pairs(names) do local s = type(v) == "string" and v or k if s == "heroes" then heroes = true elseif s == "villains" then villains = true end end end
+	end
+	local n = villains and enemy_query(b, pos, radius, out) or 0
+	if heroes then for i = 1, #W.players do local p = W.players[i] if HEALTH_ALIVE[p] then local dx, dy = p.pos.x - pos.x, p.pos.y - pos.y if dx * dx + dy * dy <= radius * radius then n = n + 1 out[n] = p end end end end
+	for i = n + 1, #out do out[i] = nil end
+	return n
+end
+local function dist2(a, b) local dx, dy = a.x - b.x, a.y - b.y return sqrt(dx * dx + dy * dy) end
+-- a shot at a player: misses if spread, or the aim lagging behind a moving target, carries it past the body
+local HitScan = require("scripts/utilities/attack/hit_scan")
+local player_ray = HitScan.raycast
+HitScan.raycast = function (pw, position, direction, max_distance, ...)
+	local e = E.shooter
+	if not e then return player_ray(pw, position, direction, max_distance, ...) end
+	if e.companion then                                    -- a companion's shot at an enemy
+		local tg = e.target
+		local z = D.zones(tg.breed)
+		local h = { distance = e.bb.perception.target_distance, position = tg.pos, normal = V3(0, 0, 1), actor = D.actor(tg, z.weak and random() < 0.25 and z.weak or z.body) }
+		h[1], h[2], h[3], h[4] = h.position, h.distance, h.normal, h.actor
+		return { h }
+	end
+	local out, n = {}, 0
+	for i = 1, #W.players do
+		local p = W.players[i]
+		if HEALTH_ALIVE[p] then
+			local dx, dy = p.pos.x - e.pos.x, p.pos.y - e.pos.y
+			local along = dx * direction.x + dy * direction.y
+			if along > 0 and along <= (max_distance or 100) and W.visible_between(e.pos.x, p.pos.x) and not (along > 7 and (p.in_cover or e.hidden)) and not ((p.shield_t or 0) > W.t and (not p.shield_area or dist2(e.pos, p.shield_area.pos) > p.shield_area.r)) then
+				local side = abs(dx * direction.y - dy * direction.x)
+				local w = p.breed.name == "ogryn" and 0.55 or 0.34
+				if side <= w and abs(direction.z * along) <= 0.75 then n = n + 1 local h = { distance = along, position = p.pos, normal = V3(0, 0, 1), actor = D.actor(p, "torso") } h[1], h[2], h[3], h[4] = h.position, h.distance, h.normal, h.actor out[n] = h end
+			end
+		end
+	end
+	if n == 0 then return out end
+	-- other enemies in the line of fire are hit too (the game has friendly fire on for them) and stop the bullet by their hit mass
+	local far = 0
+	for i = 1, n do if out[i].distance > far then far = out[i].distance end end
+	local ex, ey = e.pos.x, e.pos.y
+	local tall = e.breed.tags.ogryn or e.breed.tags.monster
+	for i = 1, #W.enemies do
+		local o = W.enemies[i]
+		if o ~= e and HEALTH_ALIVE[o] then
+			local dx, dy = o.pos.x - ex, o.pos.y - ey
+			local along = dx * direction.x + dy * direction.y
+			if along > 0.6 and along < far then
+				local side = abs(dx * direction.y - dy * direction.x)
+				local big = o.breed.tags.ogryn or o.breed.tags.monster
+				if side <= (big and 0.5 or 0.27) and (big or not tall or random() < 0.5) then n = n + 1 local h = { distance = along, position = o.pos, normal = V3(0, 0, 1), actor = D.actor(o, D.zones(o.breed).body) } h[1], h[2], h[3], h[4] = h.position, h.distance, h.normal, h.actor out[n] = h end
+			end
+		end
+	end
+	if n > 1 then table.sort(out, function (a, b) return a.distance < b.distance end) end
+	return out
+end
+
+---------------------------------------------------------------- set-up of one enemy
+local MAI, MSupp, MShield
+local function entry(tbl) return tbl and Managers.state.difficulty:get_table_entry_by_challenge(tbl) end
+local function range_of(v) if type(v) == "table" then return v[1] + random() * (v[2] - v[1]) end return v end
+local kinds = { renegade_netgunner = "netgunner", chaos_hound = "hound", chaos_hound_mutator = "hound", chaos_armored_hound = "hound", cultist_mutant = "mutant", cultist_mutant_mutator = "mutant", chaos_poxwalker_bomber = "bomber", renegade_sniper = "sniper", renegade_grenadier = "grenadier", cultist_grenadier = "grenadier",
+	renegade_flamer = "flamer", cultist_flamer = "flamer", renegade_flamer_mutator = "flamer", chaos_poxwalker_spewer = "spewer", chaos_beast_of_nurgle = "beast", chaos_plague_ogryn = "plague_ogryn", chaos_spawn = "spawn", chaos_mutator_ritualist = "passive", cultist_ritualist = "passive", nurgle_flies = "passive", chaos_daemonhost = "daemonhost", chaos_mutator_daemonhost = "daemonhost",
+	renegade_captain = "captain", cultist_captain = "captain", renegade_twin_captain = "captain", renegade_twin_captain_two = "captain" }
+local moves_of = {}
+-- every attack a breed owns, split by how it is used; built once per breed from its action table
+local function moves(breed)
+	local m = moves_of[breed.name]
+	if m then return m end
+	m = { stand = {}, move = {}, shoot = nil }
+	local A = Actions[breed.name] or {}
+	local names = {}
+	for n, a in pairs(A) do if type(a) == "table" then names[#names + 1] = n end end
+	table.sort(names)
+	for _, n in ipairs(names) do
+		local a = A[n]
+		local times, swept = a.attack_anim_damage_timings or a.attack_sweep_damage_timings, a.attack_type == "sweep"
+		if a.attack_anim_damage_timings and a.attack_sweep_damage_timings then      -- the kind of attack differs per animation
+			times, swept = {}, true
+			for k, v in pairs(a.attack_anim_damage_timings) do times[k] = v end
+			for k, v in pairs(a.attack_sweep_damage_timings) do times[k] = v end
+		end
+		if times and type(times) == "table" and a.attack_anim_durations and n ~= "smash_obstacle" and n ~= "death" and n ~= "void_shield_explosion" and not n:find("bayonet_charge") and not n:find("shield_push") then
+			local list = {}
+			local ev = a.attack_anim_events
+			local normal = ev and (ev.normal or (ev.directional and ev.directional.fwd) or ev) or nil
+			local function add(name) if times[name] and a.attack_anim_durations[name] then list[#list + 1] = name end end
+			if type(normal) == "string" then add(normal) elseif normal then for _, x in ipairs(normal) do add(x) end end
+			if #list == 0 then for x in pairs(times) do if not x:find("down") and not x:find("up") and a.attack_anim_durations[x] then list[#list + 1] = x end end table.sort(list) end
+			if #list > 0 then
+				local mv = { name = n, a = a, events = list, times = times, weight = a.utility_weight or 1, multi = #list and type(times[list[1]]) == "table" }
+				local reach = type(a.weapon_reach) == "table" and (a.weapon_reach.default or 3) or a.weapon_reach
+				if a.attack_type == "oobb" then reach = a.range or 3 end
+				if swept then                       -- a hand or blade swept through the air: treated as a frontal arc
+					local c = {}
+					for k, v in pairs(a) do c[k] = v end
+					c.attack_type, c.weapon_reach, c.weapon_reach_cone, c.dodge_weapon_reach, c.dodge_reach_cone = nil, 2.4 + (reach or 1.5), 0.15, 1.2 + (a.dodge_weapon_reach or 1), 0.7
+					c.damage_profile = a.damage_profile or (a.attack_override_damage_data and select(2, next(a.attack_override_damage_data))[1].override_damage_profile)
+					mv.a, mv.sweep, reach = c, true, c.weapon_reach
+				end
+				mv.reach = reach or 3
+				if n:find("^power_sword") then mv.filter = "power_sword" elseif n:find("^powermaul") then mv.filter = "powermaul" end
+				local moving = n:find("moving_") or n:find("^running_") or n:find("far_moving") or n:find("leap")
+				if mv.a.damage_profile then m[moving and "move" or "stand"][#m[moving and "move" or "stand"] + 1] = mv end
+			end
+		end
+	end
+	m.shoot = A.shoot_spray_n_pray or A.shoot
+	if m.shoot and not m.shoot.shoot_template then m.shoot = nil end
+	m.push = A.shield_push
+	moves_of[breed.name] = m
+	return m
+end
+E.moves = moves
+local function setup(e)
+	local b = e.breed
+	e.kind = kinds[b.name] or (b.ranged and "shooter" or "melee")
+	e.state, e.next_think, e.speed = "idle", 0, b.run_speed or 4
+	e.moves = moves(b)
+	e.size = b.tags.monster and 1.2 or b.tags.ogryn and 0.6 or 0.35
+	if b.attack_intensity_cooldowns then
+		MAI = MAI or require("scripts/extension_systems/attack_intensity/minion_attack_intensity_extension")
+		e.intensity = MAI:new({}, e, { breed = b })
+		ScriptUnit.set_extension(e, "attack_intensity_system", e.intensity)
+	end
+	if b.suppress_config then
+		MSupp = MSupp or require("scripts/extension_systems/suppression/minion_suppression_extension")
+		e.suppr = MSupp:new({ is_server = true }, e, { breed = b }, nil, 1)
+		ScriptUnit.set_extension(e, "suppression_system", e.suppr)
+	end
+	if b.shield_template then
+		MShield = MShield or require("scripts/extension_systems/shield/minion_shield_extension")
+		e.shield = MShield:new({ is_server = true }, e, { breed = b }, {})
+		e.shield:game_object_initialized("session", 1)
+		ScriptUnit.set_extension(e, "shield_system", e.shield)
+	end
+	if e.kind == "captain" and e.moves then
+		local A, list = Actions[b.name], {}
+		for _, n in ipairs({ "bolt_pistol_shoot", "plasma_pistol_shoot", "shotgun_shoot", "hellgun_shoot" }) do if A[n] and A[n].shoot_template then list[#list + 1] = A[n] end end
+		e.gun = #list > 0 and list[random(#list)] or nil
+		e.melee_set = b.name == "renegade_twin_captain_two" and "power_sword" or random() < 0.5 and "power_sword" or "powermaul"
+	elseif e.kind == "shooter" or e.kind == "sniper" then e.gun = e.moves.shoot end
+	local crd = b.combat_range_data
+	e.range = crd and crd.starting_combat_range or (e.gun and "far" or "melee")
+	e.bb.behavior.combat_range = e.range
+	e.range_until = 0
+	e.pref = e.gun and min(e.gun.max_distance_to_target or 20, 20) * (0.75 + 0.4 * random()) or 0
+	if b.name:find("shocktrooper") or b.name:find("assault") or b.name:find("vanguard") then e.pref = min(e.pref, 9) end
+end
+-- The game scatters sleeping packs over three rings: on the main path, and up to 50 and 75 metres of walking away from it. A group
+-- passes most of the outer ones by without ever meeting them (cfg.bypass: share of the packs of ring two and three left alone).
+do
+	local RoamerPacing = require("scripts/managers/pacing/roamer_pacing/roamer_pacing")
+	local spawn = RoamerPacing._spawn_roamer
+	RoamerPacing._spawn_roamer = function (self, ...)
+		local old = W.source
+		W.source = "roamer"
+		local u = spawn(self, ...)
+		W.source = old
+		return u
+	end
+end
+local function left_alone(e)
+	local b = W.cfg.bypass
+	local y = abs(e.pos.y)
+	if not b or e.source ~= "roamer" or y < 6.5 then return false end
+	local p = b[y < 10.5 and 1 or 2]
+	local h = math.sin(floor(e.pos.x / 7) * 12.9898 + (e.pos.y > 0 and 78.233 or 37.719) + (W.spec.seed or 0) % 1000 * 0.7312) * 43758.5453      -- the same for a whole pack
+	return h - floor(h) < p
+end
+local spawned_hook = W.on_spawn
+function W.on_spawn(e)
+	if spawned_hook then spawned_hook(e) end
+	if e.minion then
+		setup(e)
+		if left_alone(e) then
+			e.kind, e.bypassed = "passive", true
+			W.skipped[e.breed.name] = (W.skipped[e.breed.name] or 0) + 1
+		end
+	end
+end
+
+---------------------------------------------------------------- melee slots round each player (sizes and distances are the game's slot settings)
+local SLOT = require("scripts/settings/slot/slot_type_settings")
+local function slot_kind(e) return e.breed.tags.monster and "large" or e.breed.tags.ogryn and "medium" or "normal" end
+local WIDTH = { normal = 2 * pi / 9, medium = 2 * pi / 8 * 1.3, large = 2 * pi / 5 }      -- the angle each kind of slot takes up
+local function turn(a) return (a + pi) % (2 * pi) - pi end
+function E.release(e)
+	local p = e.slot_of
+	if p then p.ring_n = p.ring_n - 1 e.slot_of, e.slot_ang = nil, nil p.slots.num_occupied_slots = p.ring_n end
+end
+-- Where a player makes a stand. The game disables slots that are off the walkable floor or overlap the slots of a neighbour, so
+-- somebody with a wall, a doorway or friends at the back is only reached from the front. How often a player finds such a spot is skill.
+local function stand(p, t)
+	if t < (p.stand_at or 0) then return end
+	p.stand_at = t + 0.3
+	local sx, sy, w = 0, 0, 0
+	for i = 1, #W.enemies do
+		local o = W.enemies[i]
+		if HEALTH_ALIVE[o] and o.bb.perception.aggro_state == "aggroed" and not o.gun then
+			local dx, dy = o.pos.x - p.pos.x, o.pos.y - p.pos.y
+			local d2 = dx * dx + dy * dy
+			if d2 < 400 then local d = max(1, sqrt(d2)) local k = 1 / (d * (d + 3)) sx, sy, w = sx + dx * k, sy + dy * k, w + 1 end
+		end
+	end
+	if w == 0 then p.arc = nil return end
+	local dir = atan2(sy, sx)
+	local ox, oy = p.pos.x - (p.stand_x or 1e9), p.pos.y - (p.stand_y or 1e9)
+	local away = p.arc and p.arc < 3 and abs(turn(dir - p.arc_dir)) > 1.7
+	if not p.arc or ox * ox + oy * oy > 49 or away and random() < 0.25 then
+		p.stand_x, p.stand_y, p.arc_dir = p.pos.x, p.pos.y, dir
+		p.arc = random() < (p.sk and p.sk.position or 0.5) and rad(65 + 45 * random()) or pi
+	end
+	if p.arc >= 3 then p.arc_dir = dir end
+	-- friends standing close take away the slots between them
+	p.nmates = 0
+	p.mate_ang = p.mate_ang or {}
+	for i = 1, #W.players do
+		local o = W.players[i]
+		if o ~= p and not o.gone then
+			local dx, dy = o.pos.x - p.pos.x, o.pos.y - p.pos.y
+			local d = sqrt(dx * dx + dy * dy)
+			if d < 3.7 and d > 0.1 then p.nmates = p.nmates + 1 p.mate_ang[p.nmates] = atan2(dy, dx) end
+		end
+	end
+end
+local function open(p, a)                                    -- can anything stand at this angle?
+	if p.arc and p.arc < 3 and abs(turn(a - p.arc_dir)) > p.arc then return false end
+	for i = 1, p.nmates or 0 do if abs(turn(a - p.mate_ang[i])) < 0.6 then return false end end
+	return true
+end
+local function into_arc(p, a)
+	if not p.arc or p.arc >= 3 then return a end
+	local d = turn(a - p.arc_dir)
+	return p.arc_dir + max(-p.arc, min(p.arc, d))
+end
+local function take_slot(e, p, ang)                          -- the nearest free one, as the game's search does
+	local k = e.slot_kind or slot_kind(e)
+	e.slot_kind = k
+	local w = WIDTH[k]
+	ang = into_arc(p, ang)
+	for n = 0, 10 do
+		local a = ang + (n % 2 == 0 and 1 or -1) * floor((n + 1) / 2) * 0.62
+		local ok = open(p, a)
+		if ok then
+			for i = 1, #W.enemies do
+				local o = W.enemies[i]
+				if o.slot_of == p and o ~= e and abs(turn(a - o.slot_ang)) < (w + WIDTH[o.slot_kind]) * 0.48 then ok = false break end
+			end
+		end
+		if ok then
+			e.slot_of, e.slot_ang = p, a
+			p.ring_n = p.ring_n + 1
+			p.slots.num_occupied_slots = p.ring_n
+			return true
+		end
+	end
+	return false
+end
+
+---------------------------------------------------------------- walking
+local function walk(e, tx, ty, speed, dt, stop)
+	local p = e.pos
+	local dx, dy = tx - p.x, ty - p.y
+	local d = sqrt(dx * dx + dy * dy)
+	stop = stop or 0.05
+	if d <= stop then e.speed_now = 0 return d end
+	local s = min(speed * dt * (e.slow or 1), d - stop)
+	p.x, p.y = p.x + dx / d * s, max(-13.5, min(13.5, p.y + dy / d * s))
+	e.speed_now = s / dt
+	return d - s
+end
+local function face(e, t)
+	local dx, dy = t.pos.x - e.pos.x, t.pos.y - e.pos.y
+	if dx * dx + dy * dy > 1e-4 then e.rot = Quaternion.look(V3(dx, dy, 0)) end
+end
+local function dist(a, b) local dx, dy = a.pos.x - b.pos.x, a.pos.y - b.pos.y return sqrt(dx * dx + dy * dy) end
+E.dist = dist
+-- walls, pillars and railings: beyond a few metres any enemy is out of sight part of the time (cfg.clutter), for both sides
+local function sees(e, p, d)
+	if d <= 7 then return true end
+	if e.hidden or p.in_cover or (p.smoke_t or 0) > W.t then return false end
+	-- off the main path means a side room: no view down the corridor from there until one is level with it
+	if abs(e.pos.y) > 6 and abs(e.pos.x - p.pos.x) > 9 and e.bb.perception.aggro_state ~= "aggroed" then return false end
+	return W.visible_between(e.pos.x, p.pos.x)
+end
+E.sees, W.enemy_sees = sees, sees
+local function clutter(e, t)
+	if t >= (e.hidden_t or 0) then
+		local c = W.cfg.clutter or 0
+		e.hidden = random() < c
+		e.masked = e.hidden and random() < 0.4               -- a player can lean out for an angle; an enemy just stands there
+		e.hidden_t = t + 1 + 2.5 * random()
+	end
+end
+
+---------------------------------------------------------------- whom to go for: the breed's own target selection from the game
+local targets, los_of = {}, {}
+local NO_THREAT = {}
+local function select_target(e, t)
+	local n = 0
+	for k in pairs(targets) do targets[k] = nil end
+	for i = 1, #W.players do
+		local p = W.players[i]
+		if HEALTH_ALIVE[p] and not p.gone and not p.buffs:has_keyword("invisible") then n = n + 1 targets[n] = p targets[p] = true los_of[p] = sees(e, p, dist(e, p)) else los_of[p] = false end
+	end
+	local pc = e.bb.perception
+	if n == 0 then return nil end
+	local f = e.breed.target_selection_template
+	if not f then return pc.target_unit and targets[pc.target_unit] and pc.target_unit or targets[1] end
+	return f(e, W.side_system.side_by_unit[e], pc, e.buffs, e.breed, targets, los_of, t, NO_THREAT, false, nil, nil, NO_THREAT)
+end
+local function choose_target(e, t)
+	local old = e.target
+	e.target = select_target(e, t)
+	if e.target ~= old then E.release(e) e.bb.perception.target_changed_t, e.bb.perception.previous_target_unit = t, old end
+	e.bb.perception.target_unit = e.target
+	return e.target
+end
+
+---------------------------------------------------------------- the enemy's side of being staggered
+local function check_stagger(e, t)
+	local st = e.bb.stagger
+	if st.controlled_stagger then st.controlled_stagger = false if st.num_triggered_staggers == (e.st_seen or 0) then st.num_triggered_staggers = st.num_triggered_staggers + 1 st.duration = max(st.duration, 0.9) st.length = max(st.length, 1) end end
+	if st.num_triggered_staggers > (e.st_seen or 0) then
+		e.st_seen = st.num_triggered_staggers
+		e.staggered_until = t + st.duration
+		local dir = st.direction:unbox()
+		local l = min(3, st.length or 1) * (e.breed.tags.ogryn and 0.5 or 0.9) * (e.breed.tags.monster and 0 or 1)
+		if Vector3.length_squared(dir) > 0 then e.pos.x, e.pos.y = e.pos.x + dir.x * l, max(-13.5, min(13.5, e.pos.y + dir.y * l)) end
+		E.interrupt(e, "stagger")
+		if e.shield then e.shield:set_blocking(false) end
+	elseif e.staggered_until and t >= e.staggered_until then
+		e.staggered_until, e.st_seen = nil, 0
+		st.num_triggered_staggers, st.count = 0, 0
+		if e.shield then e.shield:set_blocking(true) end
+		if e.state == "stagger" then e.state = "idle" end
+	end
+end
+function E.interrupt(e, why)
+	if e.holding then PL.release(e.holding, e, why) e.holding = nil end
+	if e.attack then E.end_attack(e) end
+	if e.sp and e.sp.shooting then e.sp.shooting = false end
+	if e.state == "charge" or e.state == "leap" then e.ready_at = W.t + 2 end
+	if e.state == "fuse" then e.fuse_at = why == "pushed" and W.t + 0.9 or math.min(e.fuse_at, W.t + 0.6) e.lunge_until = 0 return end      -- shoved away it goes off out there
+	e.state = "stagger"
+end
+
+-- An opening is not always an attack. Doorways, ledges, furniture, bodies in the way, detours and hesitation are not in this arena;
+-- cfg.press says how often an enemy that could strike really does (melee, ranged, hazard = grenades and flames, grab). Fitted to the
+-- health real rank-40 players lose and to what costs them that health (h40/calib.py).
+-- A better player gives fewer openings, and so does a group that covers each other's backs (cfg.opening_skill / opening_coord).
+local function opening(kind, target)
+	local p = W.cfg.press
+	p = p and p[kind] or 1
+	if target and target.z then p = p * math.exp(-(W.cfg.opening_skill or 0) * target.z - (W.cfg.opening_coord or 0) * (target.zc or 0)) end
+	return p >= 1 or random() < p
+end
+
+---------------------------------------------------------------- melee attacks, timed by the breed's animation tables
+local function pick_move(list, d, e)
+	local tot = 0
+	for i = 1, #list do local m = list[i] if d <= m.reach + (m.a.moving_attack and 0.8 or 0) and (not m.filter or m.filter == e.melee_set) then tot = tot + m.weight end end
+	if tot == 0 then return end
+	local r = random() * tot
+	for i = 1, #list do local m = list[i] if d <= m.reach + (m.a.moving_attack and 0.8 or 0) and (not m.filter or m.filter == e.melee_set) then r = r - m.weight if r <= 0 then return m end end end
+end
+function E.start_attack(e, m, target, t)
+	local a = m.a
+	if a.weapon_reach == nil then a.weapon_reach = m.reach end
+	if type(a.weapon_reach) == "table" and not a.weapon_reach.default then local most = 0 for _, v in pairs(a.weapon_reach) do if type(v) == "number" then most = max(most, v) end end a.weapon_reach.default = most end
+	local ev = m.events[random(#m.events)]
+	local speed = e.buffs:stat_buffs().melee_attack_speed or 1
+	local times, prof, dtype = m.times[ev], nil, nil
+	local list = {}
+	if type(times) == "number" then list[1] = times
+	else for i, x in ipairs(times) do list[i] = type(x) == "table" and (x[1] + (x[2] or x[1])) / 2 or x end if m.sweep and #times == 2 and type(times[1]) == "number" then list = { (times[1] + times[2]) / 2 } end end
+	for i = 1, #list do list[i] = t + list[i] end                 -- the game speeds up only the recovery
+	local dur = a.attack_anim_durations[ev]
+	local sp = { perception_component = e.bb.perception, multiple_attacks = #list > 1 }
+	e.attack = { m = m, a = a, ev = ev, times = list, i = 1, ends = max(t + dur / speed, list[#list] + 0.27), sp = sp, target = target, override = a.attack_override_damage_data and a.attack_override_damage_data[ev], started = t }
+	e.state = "attack"
+	face(e, target)
+	if a.attack_intensities then AttackIntensity.add_intensity(target, a.attack_intensities) end
+	AttackIntensity.set_attacked(target)
+	if target.incoming then target.incoming[#target.incoming + 1] = { e = e, at = list[1], attack = e.attack, seen = t } end
+	if m.sweep then                                              -- a wide swing is everybody's business who stands next to it
+		for i = 1, #W.players do local p = W.players[i] if p ~= target and p.incoming and HEALTH_ALIVE[p] and not p.gone and dist(e, p) < (m.reach or 3) + 0.8 then p.incoming[#p.incoming + 1] = { e = e, at = list[1], attack = e.attack, seen = t } end end
+	end
+	count("swing " .. e.breed.name)
+end
+function E.end_attack(e) local a = e.attack if a and a.locked and ALIVE[a.target] then AttackIntensity.remove_attacked_melee(a.target) end e.attack = nil e.state = "idle" end
+local function run_attack(e, t, dt)
+	local k = e.attack
+	local tg = k.target
+	if not HEALTH_ALIVE[tg] or tg.gone then return E.end_attack(e) end
+	local at = k.times[k.i]
+	local sp = k.sp
+	if at then
+		if not k.locked and t >= at - 0.35 then k.locked = true AttackIntensity.set_attacked_melee(tg) end
+		if not k.a.ignore_dodge and t >= at - (k.a.dodge_window or 0.5) then
+			if not sp.target_dodged_during_attack and Dodge.is_dodging(tg, "melee") then sp.target_dodged_during_attack = true end
+		end
+		if not sp.target_dodged_during_attack then
+			face(e, tg)
+			if k.a.moving_attack then local d = dist(e, tg) if d > 1.6 then walk(e, tg.pos.x, tg.pos.y, k.a.move_speed or 4, dt, 1.5) end end
+		end
+		if t >= at - 1e-6 then
+			local d = dist(e, tg)
+			e.bb.perception.target_distance, e.bb.perception.has_line_of_sight = d, true
+			local o = k.override and k.override[k.i]
+			E.attacker = e
+			if k.m.sweep then                                  -- a sweep can catch everyone in front
+				for i = 1, #W.players do local p = W.players[i] if HEALTH_ALIVE[p] and not p.gone and (p == tg or dist(e, p) < k.m.reach) then MinionAttack.melee(e, e.breed, p == tg and sp or { perception_component = sp.perception_component }, e.bb, p, k.a, "physics", o and o.override_damage_profile, o and o.override_damage_type, k.ev) end end
+			else MinionAttack.melee(e, e.breed, sp, e.bb, tg, k.a, "physics", o and o.override_damage_profile, o and o.override_damage_type, k.ev) end
+			E.attacker = nil
+			if tg.stat then
+				local hit = tg.last_hit_t == t and tg.last_hit_by == e or (tg.tough_hit_t == t)
+				count((hit and "landed " or "avoided ") .. (k.answered and "answered " or "unanswered ") .. (k.kind or "unseen"))
+			end
+			sp.target_dodged_during_attack, sp.successful_dodge = nil, nil
+			k.i = k.i + 1
+			if k.times[k.i] and tg.incoming then tg.incoming[#tg.incoming + 1] = { e = e, at = k.times[k.i], attack = k, seen = k.started, again = true } end
+			if e.bb.blocked and e.bb.blocked.is_blocked then e.bb.blocked.is_blocked = false if not k.a.ignore_blocked then e.staggered_until = t + 1 return E.end_attack(e) end end
+		end
+	elseif t >= k.ends then E.end_attack(e) end
+end
+
+---------------------------------------------------------------- shooting
+local function start_aim(e, t)
+	local a = e.gun
+	local d = a.aim_duration
+	if type(d) == "table" then
+		local _, first = next(d)
+		if type(first) == "table" and type(first[1]) == "table" then d = range_of(entry(first)) elseif type(first) == "table" then d = range_of(first) else d = range_of(d) end
+	end
+	e.state, e.aim_until = "aim", t + (d or 0.6)
+	if not e.sp then
+		e.sp = { perception_component = e.bb.perception, behavior_component = e.bb.behavior, current_aim_position = Vector3Box(e.target.pos), stat_buffs = e.buffs:stat_buffs(), buff_extension = e.buffs, animation_extension = W.anim_ext, perception_extension = e.perception, locomotion_extension = W.loco_ext, fx_system = W.systems.fx_system, fx_extension = E.fx, world = "world", physics_world = "physics", weapon_item = {} }
+	end
+	e.sp.shooting = false
+	if e.kind == "sniper" and e.target.incoming then e.target.incoming[#e.target.incoming + 1] = { e = e, at = e.aim_until, seen = t, sniper = true } end
+end
+local function track(e, t, dt)                               -- the game aims straight at the target; only spread, dodges and cover make it miss
+	local tg = e.target
+	local c = e.sp.current_aim_position
+	c:store(tg.pos.x, tg.pos.y, 0)
+end
+local function shoot_cooldown(e, a)
+	local cd = a.shoot_cooldown
+	if a.combat_range_shoot_difficulty_settings then local x = a.combat_range_shoot_difficulty_settings[e.range] or select(2, next(a.combat_range_shoot_difficulty_settings)) cd = x.shoot_cooldown end
+	if not cd then return 2 end
+	local r = type(cd[1]) == "table" and entry(cd) or cd
+	local v = range_of(r)
+	if Managers.state.pacing:is_auric() then v = v * 0.5 end
+	return max(0, v * (e.buffs:stat_buffs().minion_shoot_cooldown_modifier or 1))
+end
+local function run_shoot(e, t, dt, d, los)
+	if W.cfg.x_noranged then return end
+	local a, sp, tg = e.gun, e.sp, e.target
+	local pc = e.bb.perception
+	pc.target_distance, pc.has_line_of_sight = d, los
+	if e.suppr and e.bb.suppression.is_suppressed then sp.shooting = false e.state, e.cool_until = "cool", t + 0.5 return end
+	if e.state == "aim" then
+		track(e, t, dt)
+		if t >= e.aim_until and MinionAttack.get_attack_delay(e) <= 0 then
+			if e.kind == "sniper" then
+				if los then E.shooter = e
+					sp.current_aim_position:store(tg.pos)
+					if Dodge.is_dodging(tg, "ranged") then Dodge.sucessful_dodge(tg, e, "ranged", "dodge", e.breed) sp.current_aim_position:store(tg.pos.x, tg.pos.y + 1.5, 0) end
+					MinionAttack.shoot_hit_scan("world", "physics", e, tg, sp.weapon_item, nil, sp.current_aim_position:unbox(), a.shoot_template, 1, pc, a)
+					E.shooter = nil if a.attack_intensities then AttackIntensity.add_intensity(tg, a.attack_intensities) end count("shot sniper")
+				end
+				e.state, e.cool_until = "cool", t + range_of(a.shoot_cooldown) + (los and 0 or 0.5)
+			elseif a.skip_attack_intensity_during_aim or AttackIntensity.minion_can_attack(e, a.attack_intensity_type, tg) then
+				MinionAttack.start_shooting(e, sp, t, a, a.first_shoot_delay or a.before_shoot_effect_template_timing or a.shoot_template.scope_reflection_timing)
+				e.state = "shoot"
+				if tg.incoming then tg.incoming[#tg.incoming + 1] = { e = e, at = sp.next_shoot_timing, seen = t, burst = true } end
+			else e.state, e.cool_until = "cool", t + (a.not_allowed_cooldown or 0.5) end
+		end
+	elseif e.state == "shoot" then
+		track(e, t, dt)
+		local due = sp.next_shoot_timing
+		E.shooter = e
+		local _, last = MinionAttack.update_shooting(e, sp, t, a)
+		E.shooter = nil
+		if last then e.state, e.cool_until = "cool", t + shoot_cooldown(e, a)
+		elseif sp.next_shoot_timing ~= due then if los then tg.fired_on, tg.fired_by = t, e end count("shot " .. e.breed.name) sp.next_shoot_timing = max(t, due + (sp.next_shoot_timing - t)) end
+	end
+end
+
+---------------------------------------------------------------- special enemies
+local function power_of(a, key) local p = a[key or "power_level"] return type(p) == "table" and entry(p) or p or 500 end
+local function strike(e, tg, profile, power, dtype, a_type)
+	if type(profile) == "table" and not profile.name and not profile.targets then profile = profile[tg.breed.name] or profile.human end
+	if type(dtype) == "table" then dtype = dtype[tg.breed.name] or dtype.human end
+	Attack.execute(tg, profile, "power_level", power, "hit_world_position", tg.pos, "attack_type", a_type or "melee", "attacking_unit", e, "damage_type", dtype)
+end
+local S = {}
+E.special = S
+-- trapper: closes to net range, aims, the net flies at its real speed; a dodge at the moment it arrives avoids it
+function S.netgunner(e, t, dt, d, los)
+	local a = Actions.renegade_netgunner.shoot_net
+	if e.state == "aim" then
+		face(e, e.target)
+		if t >= e.aim_until then
+			e.state, e.net_at, e.net_target, e.net_x, e.net_y = "net", t + d / a.net_speed, e.target, e.target.pos.x, e.target.pos.y
+			if e.warn then e.warn.at = e.net_at end
+			if not los then e.state, e.ready_at = "idle", t + 1 end                 -- it lost sight of its target: no shot
+		end
+	elseif e.state == "net" then
+		if t >= e.net_at then
+			local tg = e.net_target
+			e.state, e.ready_at = "idle", t + entry(MDS.cooldowns.shoot_net_cooldown)
+			local dodging, ty = Dodge.is_dodging(tg, "incapacitating_net")
+			count("net")
+			local ox, oy = tg.pos.x - e.net_x, tg.pos.y - e.net_y         -- the net flies straight: whoever has moved aside is not there any more
+			local nx, ny = e.net_x - e.pos.x, e.net_y - e.pos.y
+			local aside = abs(ox * ny - oy * nx) / max(0.5, sqrt(nx * nx + ny * ny))
+			if dodging then Dodge.sucessful_dodge(tg, e, "ranged", ty, e.breed) count("net dodged")
+			elseif aside > 1.1 then count("net missed")
+			elseif HEALTH_ALIVE[tg] and not tg.disabled and not tg.downed and dist(e, tg) < a.max_net_distance + 2 and sees(e, tg, dist(e, tg)) then PL.disable(tg, "netted", e) end
+		end
+	elseif t >= (e.ready_at or 0) then
+		if los and d < a.max_net_distance - 3 and not e.target.disabled and not e.target.downed and not opening("grab", e.target) then e.ready_at = t + 1 + 1.5 * random()
+		elseif los and d < a.max_net_distance - 3 and not e.target.disabled and not e.target.downed then
+			e.state, e.aim_until = "aim", t + a.aim_duration
+			if e.target.incoming then e.warn = { e = e, at = t + a.aim_duration + d / a.net_speed, seen = t, grab = true } e.target.incoming[#e.target.incoming + 1] = e.warn end
+		else walk(e, e.target.pos.x, e.target.pos.y, e.speed, dt, 7) end
+	else walk(e, e.pos.x + (e.pos.x >= e.target.pos.x and 10 or -10), e.pos.y, e.speed, dt, 0) end
+end
+-- hound: leaps from its real leap distance; dodging the arrival leaves it on cooldown; it holds its victim until killed or pushed off
+function S.hound(e, t, dt, d, los)
+	local A = Actions[e.breed.name]
+	local L = Actions.chaos_hound.leap
+	local cd = e.breed.name == "chaos_armored_hound" and "chaos_armored_hound_pounce" or "chaos_hound_pounce"
+	if e.state == "leap" then
+		if t >= e.land_at then
+			local tg = e.leap_target
+			local dodging, ty = Dodge.is_dodging(tg, "incapacitating_pounce")
+			count("pounce")
+			if dodging then Dodge.sucessful_dodge(tg, e, "melee", ty, e.breed) count("pounce dodged") e.state, e.ready_at = "land", t + L.landing_duration
+			elseif HEALTH_ALIVE[tg] and not tg.disabled and not tg.downed and not tg.gone and PL.push_off(tg, e) == nil then
+				local a = A.target_pounced
+				e.pos.x, e.pos.y = tg.pos.x + 0.3, tg.pos.y
+				strike(e, tg, a.initial_damage_profile or a.damage_profile, power_of(a, "impact_power_level"), a.damage_type)
+				if HEALTH_ALIVE[tg] and not tg.downed then PL.disable(tg, "pounced", e) e.holding, e.state, e.next_bite = tg, "hold", t + a.damage_start_time end
+			else e.state, e.ready_at = "land", t + L.landing_duration end
+			if e.state == "land" then e.pounce_ready = t + entry(MDS.cooldowns[cd .. "_fail"]) end
+		end
+	elseif e.state == "hold" then
+		local tg, a = e.holding, A.target_pounced
+		if not tg or not HEALTH_ALIVE[tg] or tg.downed or tg.disabled ~= "pounced" then if tg then PL.release(tg, e) end e.holding, e.state, e.pounce_ready = nil, "idle", t + entry(MDS.cooldowns[cd])
+		elseif t >= e.next_bite then strike(e, tg, a.damage_profile, power_of(a), a.damage_type) e.next_bite = t + a.damage_frequency end
+	elseif e.state == "land" then if t >= e.ready_at then e.state = "idle" end
+	elseif t >= (e.pounce_ready or 0) and los and d < 13 and d > 2 and not e.target.disabled and not e.target.downed and not opening("grab", e.target) then e.pounce_ready = t + 1 + 1.5 * random()
+	elseif t >= (e.pounce_ready or 0) and los and d < 13 and d > 2 and not e.target.disabled and not e.target.downed then
+		local start = d < HoundSettings.short_distance and L.start_duration_short or L.start_duration
+		e.state, e.leap_target, e.land_at = "leap", e.target, t + start + d / HoundSettings.leap_speed
+		if e.target.incoming then e.target.incoming[#e.target.incoming + 1] = { e = e, at = e.land_at, seen = t, grab = true, pushable = true } end
+	else
+		local far = t < (e.pounce_ready or 0)
+		walk(e, e.target.pos.x + (far and (e.pos.x > e.target.pos.x and 14 or -14) or 0), e.target.pos.y + (far and 6 or 0), e.speed, dt, 1)
+	end
+end
+-- mutant: runs the target down at the charge's real speed, smashes, throws, charges again
+function S.mutant(e, t, dt, d, los)
+	local a = Actions.cultist_mutant.charge
+	if e.state == "charge" then
+		local tg = e.target
+		local s = t - e.charge_from
+		if s > a.start_colliding_with_players_timing.charge_fwd then
+			e.v = min(a.charge_speed_max, a.charge_speed_min + (a.charge_speed_max - a.charge_speed_min) * s / a.charge_max_speed_at)
+			if not e.locked then e.dx, e.dy = (tg.pos.x - e.pos.x) / max(d, .1), (tg.pos.y - e.pos.y) / max(d, .1) end
+			if d < (a.close_distance or 5) and Dodge.is_dodging(tg, "incapacitating_grab") then e.locked = true end      -- seen dodging up close: it can no longer turn
+			e.pos.x, e.pos.y = e.pos.x + e.dx * e.v * dt, max(-13.5, min(13.5, e.pos.y + e.dy * e.v * dt))
+			e.speed_now = e.v
+			local nd = dist(e, tg)
+			if tg.incoming then
+				if not e.warned and nd < e.v * 1.3 then e.warned = true e.warn = { e = e, seen = t - 0.6, grab = true } tg.incoming[#tg.incoming + 1] = e.warn end
+				if e.warned then e.warn.at = t + max(0, nd - a.collision_radius) / e.v end      -- judged anew all the way in
+			end
+			local dodging, ty = Dodge.is_dodging(tg, "incapacitating_grab")
+			local slipped = e.locked and nd < 5 and ((tg.pos.x - e.pos.x) * e.dx + (tg.pos.y - e.pos.y) * e.dy) / max(nd, 0.1) < 0.95      -- the game's own rule for a dodged charge
+			if not slipped and nd < a.collision_radius + 0.2 and not (dodging and nd < a.dodge_collision_radius) and not tg.disabled and not tg.downed and HEALTH_ALIVE[tg] then
+				count("mutant grab")
+				PL.disable(tg, "mutant_charged", e)
+				local key = tg.breed.name == "ogryn" and "ogryn" or "human"
+				e.holding, e.state, e.smash, e.smash_i, e.grab_t, e.throw_at = tg, "smash", a.smash_damage_timings[key], 1, t, nil
+				e.throw_at = t + a.smash_damage_timings[key][#a.smash_damage_timings[key]] + a.throw_timing[key]
+			elseif slipped or (tg.pos.x - e.pos.x) * e.dx + (tg.pos.y - e.pos.y) * e.dy < -0.5 and nd > 1.5 or tg.disabled or tg.downed or s > 7 then
+				if e.locked then Dodge.sucessful_dodge(tg, e, "melee", ty or "dodge", e.breed) count("mutant dodged") end
+				e.state, e.ready_at = "miss", t + a.miss_durations.charge_grab_miss
+			end
+		end
+	elseif e.state == "smash" then
+		local tg = e.holding
+		if not tg or not HEALTH_ALIVE[tg] or tg.downed or tg.disabled ~= "mutant_charged" then if tg then PL.release(tg, e) end e.holding, e.state, e.ready_at = nil, "miss", t + 1.5 return end
+		e.pos.x, e.pos.y = tg.pos.x + 0.5, tg.pos.y
+		if e.smash[e.smash_i] and t >= e.grab_t + e.smash[e.smash_i] then e.smash_i = e.smash_i + 1 strike(e, tg, a.damage_profile, power_of(a), a.damage_type) end
+		if e.holding and t >= e.throw_at then PL.release(tg, e, "thrown") tg.pos.y = max(-10, min(10, tg.pos.y + (random() < .5 and -6 or 6))) e.holding, e.state, e.ready_at = nil, "miss", t + a.after_throw_taunt_duration end
+	elseif e.state == "miss" then if t >= e.ready_at then e.state = "idle" end
+	elseif t >= (e.ready_at or 0) and los and not e.target.disabled and not e.target.downed and not opening("grab", e.target) then e.ready_at = t + 1 + 1.5 * random()
+	elseif t >= (e.ready_at or 0) and los and not e.target.disabled and not e.target.downed then
+		e.state, e.charge_from, e.locked, e.warned = "charge", t, false, false
+		e.dx, e.dy = (e.target.pos.x - e.pos.x) / max(d, .1), (e.target.pos.y - e.pos.y) / max(d, .1)
+	else walk(e, e.target.pos.x, e.target.pos.y, e.speed, dt, 8) end
+end
+-- exploding poxwalkers: go off next to their target or where they die
+function E.blow(e, tpl)
+	if e.blown or not tpl then return end
+	e.blown = true
+	count("blast " .. e.breed.name)
+	Explosion.create_explosion("world", "physics", V3(e.pos.x, e.pos.y, 0), Quaternion.identity(), e, tpl, Managers.state.difficulty:get_minion_attack_power_level(e.breed) or 500, 1, "explosion")
+end
+function S.bomber(e, t, dt, d, los)
+	local a = Actions.chaos_poxwalker_bomber.approach_target or Actions.chaos_poxwalker_bomber.approach or {}
+	if e.state == "fuse" then
+		if t >= e.fuse_at then E.blow(e, Actions[e.breed.name].explode.explosion_template) if HEALTH_ALIVE[e] then W.kill(e) end return end
+		if t < e.lunge_until then walk(e, e.target.pos.x, e.target.pos.y, 7.5, dt, 0.6) end
+	elseif d < (a.enter_lunge_distance or 6) and los and not e.judged and not opening("blast", e.target) then
+		-- most are shot or shoved off in time (real groups are credited with about 70% of them); it goes off out of reach
+		e.judged = true
+		local tg = e.target
+		local k = 7 / max(d, 0.5)
+		e.pos.x, e.pos.y = tg.pos.x + (e.pos.x - tg.pos.x) * k, max(-13, min(13, tg.pos.y + (e.pos.y - tg.pos.y) * k))
+		if tg.stat then tg.stat.kills, tg.stat.specials = tg.stat.kills + 1, tg.stat.specials + 1 end
+		e.credited = true
+		count("burster dealt with")
+		W.kill(e)
+	elseif d < (a.enter_lunge_distance or 6) and los then
+		e.judged = true
+		e.state, e.fuse_at, e.lunge_until = "fuse", t + (a.fuse_timer or 1.5), t + (a.move_during_lunge_duration or 0.67)
+		for i = 1, #W.players do local p = W.players[i] if p.incoming and dist(e, p) < 8 then p.incoming[#p.incoming + 1] = { e = e, at = e.fuse_at, seen = t, blast = true } end end
+	else walk(e, e.target.pos.x, e.target.pos.y, e.speed, dt, 0.5) end
+end
+function S.grenadier(e, t, dt, d, los)
+	local A = Actions[e.breed.name]
+	local a = A.throw_grenade
+	if e.state == "throw" then
+		if not e.thrown and t >= e.throw_t then
+			e.thrown = true
+			count("grenade " .. e.breed.name)
+			local c = a.throw_config
+			local dx, dy = e.target.pos.x - e.pos.x, e.target.pos.y - e.pos.y
+			local g = T.spawn_projectile(V3(e.pos.x, e.pos.y, 1.6), nil, { name = c.item }, c.projectile_template, "manual_physics", V3(dx / d, dy / d, 0.3), 16, nil, e, false, nil, 1, e.target, nil, nil, nil, "villains")
+			g.flight.land_pos = V3(e.target.pos.x + random() * 2 - 1, e.target.pos.y + random() * 2 - 1, 0)
+			g.flight.lands = false
+			for i = 1, #W.players do local p = W.players[i] if p.incoming and dist(p, e.target) < 5 then p.incoming[#p.incoming + 1] = { e = e, at = g.flight.hit_at + 1, seen = t, ground = g.flight.land_pos } end end
+		end
+		if t >= e.throw_end then e.state, e.ready_at = "idle", t + entry(MDS.cooldowns[e.breed.name == "cultist_grenadier" and "cultist_grenadier_throw" or "grenadier_throw"]) end
+	elseif t >= (e.ready_at or 0) and los and d < 32 and not opening("hazard", e.target) then e.ready_at = t + 2 + 3 * random()
+	elseif t >= (e.ready_at or 0) and los and d < 32 then
+		local ev, x = nil, nil
+		local names = {}
+		for n in pairs(a.throw_timings) do names[#names + 1] = n end
+		table.sort(names)
+		ev = names[random(#names)]
+		e.state, e.thrown, e.throw_t, e.throw_end = "throw", false, t + a.throw_timings[ev], t + a.action_durations[ev]
+	else walk(e, e.target.pos.x, e.target.pos.y, e.speed, dt, los and 20 or 10) end
+end
+local function spray(e, t, a, buff, range, half, liquid, every)
+	for i = 1, #W.players do
+		local p = W.players[i]
+		if HEALTH_ALIVE[p] and not p.gone then
+			local dx, dy = p.pos.x - e.pos.x, p.pos.y - e.pos.y
+			local d = sqrt(dx * dx + dy * dy)
+			if d < range and W.visible_between(e.pos.x, p.pos.x) and not (p.in_cover and d > 4) then
+				local ang = abs(atan2(e.ax * dy - e.ay * dx, e.ax * dx + e.ay * dy))
+				if ang * max(d, 1) < half and not Dodge.is_dodging(p, "ranged") and p.buffs:is_valid_target(buff) then p.buffs:add_internally_controlled_buff(buff, t, "owner_unit", e) count("sprayed") end
+			end
+		end
+	end
+end
+function S.flamer(e, t, dt, d, los)
+	local a = Actions[e.breed.name].shoot
+	if e.state == "aim" then
+		e.ax, e.ay = (e.target.pos.x - e.pos.x) / max(d, .1), (e.target.pos.y - e.pos.y) / max(d, .1)
+		if t >= e.aim_until then e.state, e.spray_end, e.next_spray = "spray", t + a.attack_duration, t if e.target.incoming then e.target.incoming[#e.target.incoming + 1] = { e = e, at = t + 0.3, seen = t - 0.4, burst = true, flame = true } end end
+	elseif e.state == "spray" then
+		local tx, ty = (e.target.pos.x - e.pos.x) / max(d, .1), (e.target.pos.y - e.pos.y) / max(d, .1)
+		local k = min(1, 3 * dt)
+		e.ax, e.ay = e.ax + (tx - e.ax) * k, e.ay + (ty - e.ay) * k
+		if t >= e.next_spray then e.next_spray = t + a.sphere_cast_frequency spray(e, t, a, a.on_hit_buff, 12, 0.55) end
+		if t >= e.spray_end then
+			if d < 14 then T.spawn_liquid(V3(e.pos.x + e.ax * min(d, 11), e.pos.y + e.ay * min(d, 11), 0), a.liquid_area_template, nil, e, 12) end
+			e.state, e.ready_at = "idle", t + range_of(a.shoot_cooldown and entry(a.shoot_cooldown) or { 1, 1.5 })
+		end
+	elseif t >= (e.ready_at or 0) and los and d < 11 and not opening("hazard", e.target) then e.ready_at = t + 1 + 1.5 * random()
+	elseif t >= (e.ready_at or 0) and los and d < 11 and AttackIntensity.minion_can_attack(e, "ranged", e.target) then
+		local ad = a.aim_duration
+		local _, f = next(ad)
+		e.state, e.aim_until = "aim", t + range_of(entry(f))
+		AttackIntensity.add_intensity(e.target, a.attack_intensities)
+	else walk(e, e.target.pos.x, e.target.pos.y, e.speed, dt, 7) end
+end
+function S.spewer(e, t, dt, d, los)
+	local a = Actions[e.breed.name].vomit
+	if e.state == "aim" then e.ax, e.ay = (e.target.pos.x - e.pos.x) / max(d, .1), (e.target.pos.y - e.pos.y) / max(d, .1)
+		if d > 3 then walk(e, e.target.pos.x, e.target.pos.y, a.moving_windup_speed or 3, dt, 2) end
+		if t >= e.aim_until then e.state, e.spray_end, e.next_spray = "spray", t + a.spew_duration, t if e.target.incoming then e.target.incoming[#e.target.incoming + 1] = { e = e, at = t + 0.2, seen = t - 0.8, burst = true, flame = true } end end
+	elseif e.state == "spray" then
+		if t >= e.next_spray then e.next_spray = t + a.hit_frequency spray(e, t, a, a.on_hit_buff, a.cone.range + 0.5, 1.3) end
+		if t >= e.spray_end then e.state, e.ready_at = "idle", t + a.vomit_cooldown end
+	elseif t >= (e.ready_at or 0) and los and d < 5.5 then e.state, e.aim_until = "aim", t + a.windup_duration AttackIntensity.add_intensity(e.target, a.attack_intensities)
+	else return "melee" end
+end
+function S.beast(e, t, dt, d, los)
+	local A = Actions.chaos_beast_of_nurgle
+	local a = A.vomit
+	if e.state == "aim" then e.ax, e.ay = (e.target.pos.x - e.pos.x) / max(d, .1), (e.target.pos.y - e.pos.y) / max(d, .1)
+		if t >= e.aim_until then e.state, e.spray_end, e.next_spray = "spray", t + a.attack_duration, t if e.target.incoming then e.target.incoming[#e.target.incoming + 1] = { e = e, at = t + 0.2, seen = t - 0.5, burst = true, flame = true } end end
+	elseif e.state == "spray" then
+		if t >= e.next_spray then e.next_spray = t + a.sphere_cast_frequency spray(e, t, a, a.on_hit_buff, 12, 1.6) end
+		if t >= e.spray_end then T.spawn_liquid(V3(e.pos.x + e.ax * min(d, 10), e.pos.y + e.ay * min(d, 10), 0), a.liquid_area_template, nil, e, 25) e.state, e.ready_at = "idle", t + 4 + random() * 3 end
+	elseif e.state == "swallow" then
+		local tg = e.holding
+		local c = A.consume
+		if not tg or tg.downed or tg.disabled ~= "consumed" or not HEALTH_ALIVE[tg] then if tg then PL.release(tg, e) end e.holding, e.state = nil, "idle" return end
+		tg.pos.x, tg.pos.y = e.pos.x, e.pos.y
+		if t >= e.next_bite then e.next_bite = t + 1 strike(e, tg, c.damage_profile, power_of(c), c.damage_type) end
+		if e.holding and t >= e.spit_at then PL.release(tg, e, "thrown") tg.pos.y = max(-10, min(10, tg.pos.y + 5)) e.holding, e.state, e.eat_ready = nil, "idle", t + 25 end
+	elseif los and d < 11 and d > 3 and t >= (e.ready_at or 0) then e.state, e.aim_until = "aim", t + 0.5
+	elseif d < 2.8 and t >= (e.eat_ready or 0) and random() < 0.03 and not e.target.disabled and e.target.buffs:has_buff_id("chaos_beast_of_nurgle_hit_by_vomit") and not Dodge.is_dodging(e.target, "incapacitating_grab") then PL.disable(e.target, "consumed", e) e.holding, e.state, e.next_bite, e.spit_at = e.target, "swallow", t + 1, t + 12
+	else return "melee" end
+end
+function S.plague_ogryn(e, t, dt, d, los)
+	local a = Actions.chaos_plague_ogryn.charge
+	if e.state == "charge" then
+		local s = t - e.charge_from
+		if s > 1.9 then
+			e.v = min(a.charge_speed_max, a.charge_speed_min + (a.charge_speed_max - a.charge_speed_min) * (s - 1.9) / a.charge_max_speed_at)
+			if not e.locked then e.dx, e.dy = (e.target.pos.x - e.pos.x) / max(d, .1), (e.target.pos.y - e.pos.y) / max(d, .1) end
+			if d < 4 and Dodge.is_dodging(e.target, "melee") then e.locked = true end
+			e.pos.x, e.pos.y = e.pos.x + e.dx * e.v * dt, max(-13.5, min(13.5, e.pos.y + e.dy * e.v * dt))
+			for i = 1, #W.players do local p = W.players[i] if HEALTH_ALIVE[p] and not p.gone and not e.charge_hit[p] and dist(e, p) < (Dodge.is_dodging(p, "melee") and 1.2 or a.collision_radius) then e.charge_hit[p] = true strike(e, p, a.damage_profile, a.power_level, a.damage_type) PL.knock(p, 0.9) end end
+			if not e.warned and d < e.v and e.target.incoming then e.warned = true e.target.incoming[#e.target.incoming + 1] = { e = e, at = t + max(0, d - 2) / e.v, seen = t - 1 } end
+			if (e.target.pos.x - e.pos.x) * e.dx + (e.target.pos.y - e.pos.y) * e.dy < -1 or s > 7 then e.state, e.ready_at, e.charge_ready = "miss", t + 1.5, t + 12 + random() * 8 end
+		end
+	elseif e.state == "miss" then if t >= e.ready_at then e.state = "idle" end
+	elseif los and d > 8 and t >= (e.charge_ready or 0) then e.state, e.charge_from, e.charge_hit, e.locked, e.warned = "charge", t, {}, false, false
+	else return "melee" end
+end
+function S.spawn(e, t, dt, d, los)
+	local a = Actions.chaos_spawn.grab
+	local key = e.target.breed.name == "ogryn" and "ogryn" or "human"
+	if e.state == "grab" then
+		if not e.holding and t >= e.grab_t then
+			local tg = e.grab_target
+			local dodging, ty = Dodge.is_dodging(tg, "incapacitating_grab")
+			if dodging then Dodge.sucessful_dodge(tg, e, "melee", ty, e.breed) end
+			if not dodging and dist(e, tg) < 3.2 and HEALTH_ALIVE[tg] and not tg.disabled and not tg.downed then PL.disable(tg, "grabbed", e) e.holding, e.smash_i, e.grab_from = tg, 1, t count("spawn grab") else e.state, e.ready_at, e.grab_ready = "miss", t + a.grab_durations_missed[key] - 0.8, t + a.cooldown end
+		elseif e.holding then
+			local tg = e.holding
+			if not HEALTH_ALIVE[tg] or tg.downed or tg.disabled ~= "grabbed" then PL.release(tg, e) e.holding, e.state, e.grab_ready = nil, "idle", t + a.cooldown return end
+			local times = { 1.5, 2.3, 3.3 }
+			if times[e.smash_i] and t >= e.grab_from + times[e.smash_i] then e.smash_i = e.smash_i + 1 strike(e, tg, a.smash_damage_profile, power_of(a), a.damage_type) end
+			if e.holding and t >= e.grab_from + 4.5 then PL.release(tg, e, "thrown") e.holding, e.state, e.ready_at, e.grab_ready = nil, "miss", t + 1, t + a.cooldown end
+		end
+	elseif e.state == "miss" then if t >= e.ready_at then e.state = "idle" end
+	elseif d < 3 and t >= (e.grab_ready or 0) and random() < 0.04 and not e.target.disabled then
+		e.state, e.grab_t, e.grab_target = "grab", t + 0.85, e.target
+		if e.target.incoming then e.target.incoming[#e.target.incoming + 1] = { e = e, at = e.grab_t, seen = t, grab = true } end
+	else return "melee" end
+end
+S.passive = function () end
+S.daemonhost = function () return "melee" end
+
+---------------------------------------------------------------- range switching (melee / close / far) from the breed's combat range table
+local function update_range(e, t, d, los)
+	local crd = e.breed.combat_range_data
+	if not crd or t < e.range_until then return end
+	local list = crd.config[e.range]
+	if not list then return end
+	for i = 1, #list do
+		local c = list[i]
+		local lim = c.distance
+		local tw = c.target_weapon_type_distance
+		if tw then lim = tw[e.target.slot == "slot_primary" and "melee" or "ranged"] or lim end
+		if c.locked_in_melee_distance and e.target.ai_ext and e.target.ai_ext:locked_in_melee() then lim = max(lim, min(c.locked_in_melee_distance, 5)) end
+		if (c.distance_operator == "lesser" and d < lim or c.distance_operator == "greater" and d > lim) and (not c.require_line_of_sight or los) then
+			e.range, e.range_until = c.switch_combat_range, t + (c.sticky_time or 0)
+			e.bb.behavior.combat_range = e.range
+			if e.range == "melee" and (e.state == "aim" or e.state == "shoot" or e.state == "cool") then e.state = "idle" if e.sp then e.sp.shooting = false end end
+			return
+		end
+	end
+end
+
+---------------------------------------------------------------- one enemy, one tick
+local function melee(e, t, dt, d)
+	local tg = e.target
+	if e.state == "attack" then return run_attack(e, t, dt) end
+	if not e.slot_of then
+		if d < 7 then
+			if not take_slot(e, tg, atan2(e.pos.y - tg.pos.y, e.pos.x - tg.pos.x)) then            -- full: wait behind the front row
+				-- the game's queue distance for its slot type; further rows stand behind the first one
+				local half = tg.arc or pi
+				local dist_q = SLOT[e.slot_kind or slot_kind(e)].queue_distance
+				local row, used = 0, tg.queue_n or 0
+				while used >= half * 2 * (dist_q + row * 0.75) / 0.8 do used = used - floor(half * 2 * (dist_q + row * 0.75) / 0.8) row = row + 1 end
+				tg.queue_n = (tg.queue_n or 0) + 1
+				local a = into_arc(tg, atan2(e.pos.y - tg.pos.y, e.pos.x - tg.pos.x) + ((e.id * 7) % 11 - 5) * 0.02)
+				dist_q = dist_q + row * 0.75
+				walk(e, tg.pos.x + cos(a) * dist_q, tg.pos.y + sin(a) * dist_q, e.speed, dt, 0.1)
+				return
+			end
+		else walk(e, tg.pos.x + (e.id % 5 - 2) * 0.8, tg.pos.y + (e.id % 9 - 4) * 0.7, e.speed, dt, 1) return end
+	end
+	local sl = SLOT[e.slot_kind].distance
+	local sx, sy = tg.pos.x + cos(e.slot_ang) * sl, tg.pos.y + sin(e.slot_ang) * sl
+	local gap = sqrt((sx - e.pos.x) ^ 2 + (sy - e.pos.y) ^ 2)
+	if gap > 7.5 or not open(tg, e.slot_ang) then                 -- it ran off, or the spot is blocked now: after it, then a new spot
+		E.release(e)
+		walk(e, tg.pos.x, tg.pos.y, e.speed, dt, sl)
+		return
+	end
+	if t >= (e.next_try or 0) then
+		local near = d <= sl + 0.55
+		local kind = near and "melee" or "moving_melee"
+		local list = near and e.moves.stand or e.moves.move
+		if (near or d < 4.2) and #list > 0 and (not e.breed.attack_intensity_cooldowns or AttackIntensity.minion_can_attack(e, e.breed.attack_intensity_cooldowns[kind] and kind or "melee", tg)) then
+			local m = pick_move(list, near and d or 0, e)
+			if m then if opening("melee", tg) then return E.start_attack(e, m, tg, t) end e.next_try = t + 0.5 + 1.2 * random() return walk(e, sx, sy, e.speed, dt, 0.15) end
+		end
+		e.next_try = t + 0.1
+	end
+	walk(e, sx, sy, e.speed, dt, 0.15)
+end
+local function shooter(e, t, dt, d, los)
+	if e.state == "cool" and t >= e.cool_until then e.state = "idle" end
+	if e.state == "aim" or e.state == "shoot" then if e.gun.can_strafe_shoot and d > e.pref and los then walk(e, e.target.pos.x, e.target.pos.y, 1.6, dt, e.pref) end return run_shoot(e, t, dt, d, los) end
+	if e.bb.suppression.is_suppressed then e.hidden, e.hidden_t = true, t + 0.4 if d < 14 then walk(e, e.pos.x + (e.pos.x >= e.target.pos.x and 6 or -6), e.pos.y, e.speed, dt, 0) else e.speed_now = 0 end return end      -- heads down, a few steps back
+	-- without a view of its target a shooter comes looking for one, nearer and nearer, instead of waiting behind its wall
+	local pref = e.pref
+	if los then e.blind = max(0, (e.blind or 0) - 2 * dt) else e.blind = min(9, (e.blind or 0) + dt) end
+	if e.kind ~= "sniper" and e.blind > 1 then pref = max(5.5, pref - (e.blind - 1) * 3.5) end
+	if los and d < 45 and (d <= e.pref + 3 or e.kind == "sniper") then
+		if e.state == "idle" and (e.kind == "sniper" or AttackIntensity.minion_can_attack(e, e.gun.attack_intensity_type, e.target)) then if opening(e.kind == "sniper" and "sniper" or "ranged", e.target) then start_aim(e, t) else e.state, e.cool_until = "cool", t + 0.8 + 1.5 * random() end end
+	else walk(e, e.target.pos.x, e.target.pos.y + (e.id % 11 - 5), e.speed, dt, e.kind == "sniper" and 24 or pref) end
+end
+local function wake(e, t)                                   -- asleep: notices whom the game's selection would notice (nearer, or shooting)
+	if e.bypassed then return end
+	local pc = e.bb.perception
+	local had = pc.target_unit
+	if pc.aggro_state == "passive" then
+		local tg = select_target(e, t)
+		if tg then pc.target_unit = tg e.target = tg e.perception:alert(tg) elseif had then pc.target_unit = nil end
+	elseif e.target and ALIVE[e.target] then e.perception:tick_alert(dist(e, e.target)) end
+end
+-- The twins' void shield holds at its last point until they act out its collapse (BtRenegadeTwinCaptainShieldDownAction): the shield
+-- bursts, they reel, and their health can be hurt until it has recharged.
+local function shield_down(e, t)
+	local b, tough = e.bb.behavior, e.toughness
+	if b.toughness_broke then
+		local a = Actions[e.breed.name].shield_down_recharge or {}
+		local delay = entry(a.regenerate_full_delay) or 20
+		tough:break_shield(V3(0, 0, 1), false, t + delay)
+		tough:set_toughness_damage(tough:max_toughness())
+		tough:set_invulnerable(false)
+		b.toughness_broke, b.remove_toughness_clamp = false, true
+		e.shield_open = true
+		E.interrupt(e, "shield")
+		e.staggered_until = t + (a.shield_break_duration or 3)
+		count("twin shield broken")
+	elseif e.shield_open and tough:current_toughness_percent() > 0 then e.shield_open, b.remove_toughness_clamp = nil, false end
+end
+function E.update(dt, t)
+	local tick = floor(t / dt + 0.5)
+	local list = W.enemies
+	for i = 1, #W.players do local p = W.players[i] p.queue_n = 0 if not p.gone then stand(p, t) end end
+	for i = 1, #list do
+		local e = list[i]
+		if HEALTH_ALIVE[e] then
+			local slow_tick = (tick + e.id) % 2 == 0
+			local pc = e.bb.perception
+			if slow_tick then
+				-- an enemy with only the buffs it was born with needs no quick updates
+				local nb = #e.buffs._buffs
+				if not e.nb0 then e.nb0 = nb end
+				if nb ~= e.nb0 then e.buffs:update(e, dt * 2, t) e.buff_dt = 0
+				else e.buff_dt = (e.buff_dt or 0) + dt * 2 if e.buff_dt >= 0.5 then e.buffs:update(e, e.buff_dt, t) e.buff_dt = 0 end end
+				if e.toughness then e.toughness:update({}, dt * 2, t) end
+			end
+			if not HEALTH_ALIVE[e] then                              -- a burn or bleed finished it
+			elseif pc.aggro_state ~= "aggroed" then
+				if e.perception.alert_at and t >= e.perception.alert_at then e.perception:alert(e.perception.alert_target) e.perception.alert_at = nil elseif (tick + e.id) % 5 == 0 then wake(e, t) end
+				local hp = e.health:current_health()
+				if hp < (e.hp_alert or e.health:max_health()) then e.hp_alert = hp local by = e.health.last_damaging_unit and e.health:last_damaging_unit() e.perception:alert(by and by.player and by or nil) end
+				if pc.aggro_state == "alerted" and t >= e.perception.alert_until then e.perception:tick_alert() end
+			else
+				check_stagger(e, t)
+				clutter(e, t)
+				if (tick + e.id) % 10 == 0 or not e.target or e.target.gone or not HEALTH_ALIVE[e.target] then if not e.attack and not e.holding and e.state ~= "charge" and e.state ~= "leap" and e.state ~= "net" and e.state ~= "throw" then choose_target(e, t) end end
+				local tg = e.target
+				if tg then
+					local d = dist(e, tg)
+					if e.toughness and (e.bb.behavior.toughness_broke or e.shield_open) and e.breed.name:find("twin") then shield_down(e, t) end
+					if slow_tick and e.suppr and (d < 30 or e.bb.suppression.suppress_value > 0) then e.suppr:update(e, dt * 2, t) end
+					if slow_tick and d < 30 then
+						if e.intensity then e.intensity:update(e, dt * 2, t) end
+						if e.shield then e.shield:update(nil, dt * 2, t) end
+					end
+					local bs = e.buffs:stat_buffs()
+					e.slow = bs.movement_speed or 1
+					if e.staggered_until and e.state ~= "fuse" then e.speed_now = 0
+					elseif e.buffs:has_keyword("stunned") or e.buffs:has_keyword("electrocuted") then e.speed_now = 0 if e.attack or e.state == "charge" or e.state == "aim" then E.interrupt(e, "stun") e.state = "idle" end
+					else
+						local los = sees(e, tg, d)
+						pc.has_line_of_sight, pc.target_distance = los, d
+						local h = S[e.kind]
+						if e.attack and not e.bb.behavior.should_disappear then run_attack(e, t, dt)
+						elseif h then if h(e, t, dt, d, los) == "melee" then melee(e, t, dt, d) end
+						elseif e.kind == "captain" and e.bb.behavior.should_disappear then      -- a twin at a quarter of its health is untouchable and leaves
+							e.leaves_at = e.leaves_at or t + 0.95
+							if t >= e.leaves_at then W.kill(e) end
+						elseif e.kind == "captain" then
+							if e.gun and (d > 6 or e.state == "aim" or e.state == "shoot") and los then e.pref = 8 shooter(e, t, dt, d, los) else e.state = e.attack and "attack" or "idle" melee(e, t, dt, d) end
+						elseif e.gun then
+							update_range(e, t, d, los)
+							if e.range == "melee" then melee(e, t, dt, d) else if e.slot_of then E.release(e) end shooter(e, t, dt, d, los) end
+						else melee(e, t, dt, d) end
+					end
+				end
+			end
+		end
+	end
+end
+local old_remove = W.on_remove
+function W.on_remove(e)
+	if old_remove then old_remove(e) end
+	if e.holding then PL.release(e.holding, e, "killed") e.holding = nil end
+	if e.minion then
+		if e.slot_of then E.release(e) end
+		if e.attack and e.attack.locked and ALIVE[e.attack.target] then AttackIntensity.remove_attacked_melee(e.attack.target) end
+		if (e.kind == "bomber" or e.kind == "spewer") and not e.blown then local a = Actions[e.breed.name].explode E.blow(e, a.explosion_template) end
+	end
+end

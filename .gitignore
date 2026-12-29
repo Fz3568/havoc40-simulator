@@ -1,0 +1,8 @@
+__pycache__/
+work/
+spec.json
+parts/
+# never in plain sight: what this holds is committed as data.bin (h40/vault.py)
+data/
+key*
+*.key

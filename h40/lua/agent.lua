@@ -1,0 +1,739 @@
+-- The person at the keyboard. Skill (how well one plays) and coordination (how well four play together) are two separate dials,
+-- each given as a standard score: 0 = the typical Havoc 40 player or group, +1 = better than about 84% of them.
+local V3 = Vector3
+A = {}
+local A = A
+local sqrt, abs, min, max, atan2, floor, cos, sin, pi, exp, log, random = math.sqrt, math.abs, math.min, math.max, math.atan2, math.floor, math.cos, math.sin, math.pi, math.exp, math.log, math.random
+local WT = require("scripts/settings/equipment/weapon_templates/weapon_templates")
+local AT = require("scripts/settings/ability/ability_templates/ability_templates")
+local AttackIntensity = require("scripts/utilities/attack_intensity")
+local Stamina = require("scripts/utilities/attack/stamina")
+local function gauss() return sqrt(-2 * log(max(1e-9, random()))) * cos(2 * pi * random()) end
+local function sigm(x) return 1 / (1 + exp(-x)) end
+local function logit(p) return log(p / (1 - p)) end
+
+---------------------------------------------------------------- the dials
+-- { value of the typical player, change per standard score, "p" probability | "x" factor }
+A.SKILL = {
+	melee_weakspot = { .46, .35, "p" }, ranged_weakspot = { .26, .45, "p" }, cleave_weakspot = { .95, 0, "x" }, hits_shield = { .3, -.4, "p" }, melee_whiff = { .03, -.35, "x" }, aim_error = { .02, -.3, "x" },
+	react = { .30, -.16, "x" },                              -- seconds from an attack starting to answering it
+	avoid_light = { .93, .60, "p" }, avoid_heavy = { .965, .65, "p" }, avoid_grab = { .965, .6, "p" }, avoid_shot = { .88, .55, "p" }, avoid_blast = { .97, .6, "p" }, avoid_sniper = { .96, .6, "p" },
+	idle = { .35, -.30, "x" },                               -- seconds lost between one attack sequence and the next
+	sloppy = { .30, -.40, "x" },                             -- share of time spent on a worse attack than the best known one
+	priority = { .70, .60, "p" },                            -- picks the dangerous target over the nearest one
+	ability_delay = { 2.5, -.35, "x" }, ability_sense = { .7, .5, "p" }, blitz_every = { 11, -.25, "x" }, give_ground = { .6, .7, "p" }, push = { .6, .6, "p" }, position = { .62, .5, "p" } --[[ finds a wall or doorway to fight from ]], footwork = { .78, .55, "p" } --[[ share of full walking speed kept up while fighting ]], cover = { .55, .5, "p" }, look = { .55, .4, "p" },
+}
+A.COORD = {
+	spread = { 4.2, -.28, "x" },                             -- typical distance from the middle of the group, metres
+	help_delay = { 1.1, -.30, "x" }, help = { .88, .7, "p" }, focus = { .45, .6, "p" }, cover_me = { .5, .7, "p" }, stagger_abilities = { .4, .7, "p" }, wait = { .7, .8, "p" }, share = { .5, .7, "p" },
+}
+local function resolve(tbl, z, over)
+	local o = {}
+	for k, d in pairs(tbl) do
+		local v = d[3] == "p" and sigm(logit(d[1]) + d[2] * z) or d[1] * exp(d[2] * z)
+		o[k] = over and over[k] or v
+	end
+	return o
+end
+function A.setup(u, build)
+	u.z, u.zc = build.skill or 0, W.spec.coordination or 0
+	u.sk, u.co = resolve(A.SKILL, u.z, build.skill_values), resolve(A.COORD, u.zc, W.spec.coord_values)
+	u.skill = u.sk
+	u.policy = build.policy
+	u.err_ground_x, u.err_ground_y = 0, 0
+	u.gunner_d, u.crowd = 1e9, 0
+	u.near, u.nnear, u.close, u.press, u.pack, u.elites, u.nearest_d, u.cx, u.cy, u.best_s = {}, 0, 0, 0, 0, 0, 1e9, 0, 0, 0
+	u.seq_i, u.next_attack, u.think_at, u.blitz_at, u.ability_at = 1, 0, 0, 8 + random() * 8, 0
+	u.off_a = (u.index - 1) * pi / 2 + random()
+	u.role = A.role(u)
+	u.caster = build.ranged and build.ranged.template:find("forcestaff") and true or false      -- a staff is its owner's main weapon at any range
+	-- the abilities: which inputs fire them
+	local eq = u.ability._equipped_abilities
+	u.combat = A.ability_plan(u, "combat_ability", eq.combat_ability)
+	u.blitz = A.ability_plan(u, "grenade_ability", eq.grenade_ability)
+end
+function A.role(u)
+	local best = { melee = 0, ranged = 0 }
+	if u.policy then for _, g in ipairs({ "melee", "ranged" }) do for _, r in ipairs(u.policy[g]) do local h = (r.class.near_horde or r.class.horde)[1] if h > best[g] then best[g] = h end end end end
+	return best.ranged > best.melee * 1.8 and "ranged" or "melee"
+end
+
+---------------------------------------------------------------- abilities and blitzes as button sequences
+local PRESS = {                                              -- template abilities: { press, release, seconds held }
+	shout = { "shout_pressed", "shout_released", 0.1 }, aim = { "aim_pressed", "aim_released", 0.15 }, stance = { "stance_pressed" }, veteran = { "combat_ability_pressed", "combat_ability_released", 0.1 }, direct = { "ability_pressed" },
+}
+local HAND = {                                               -- abilities held like a weapon: item name -> weapon template, inputs { input, seconds before the next }
+	grenade_frag = { "frag_grenade", { { "aim_hold", .15 }, { "aim_released", .8 } } }, grenade_krak = { "krak_grenade", { { "aim_hold", .85 }, { "aim_released", .8 } } }, grenade_smoke = { "smoke_grenade", { { "aim_hold", .15 }, { "aim_released", .8 } } }, grenade_fire = { "fire_grenade", { { "aim_hold", .15 }, { "aim_released", .8 } } },
+	grenade_shock = { "shock_grenade", { { "aim_hold", .15 }, { "aim_released", .8 } } }, grenade_adamant = { "adamant_grenade", { { "aim_hold", .15 }, { "aim_released", .8 } } }, mine_shock = { "shock_mine", { { "aim_hold", .85 }, { "aim_released", .8 } } }, grenade_tox = { "tox_grenade", { { "aim_hold", .15 }, { "aim_released", .8 } } }, grenade_arc = { "arc_grenade", { { "aim_hold", .15 }, { "aim_released", .8 } } }, grenade_holy = { "holy_grenade", { { "aim_hold", .15 }, { "aim_released", .8 } } },
+	grenade_box_ogryn = { "ogryn_grenade_box", { { "aim_hold", .95 }, { "aim_released", .8 } } }, grenade_box_ogryn_cluster = { "ogryn_grenade_box_cluster", { { "aim_hold", .95 }, { "aim_released", .8 } } }, grenade_ogryn_frag = { "ogryn_grenade_frag", { { "aim_hold", .5 }, { "aim_released", .8 } } }, grenade_ogryn_friend_rock = { "ogryn_grenade_friend_rock", { { "aim_hold", .45 }, { "aim_released", .8 } } },
+	psyker_smite = { "psyker_smite", { { "charge_power_sticky", 1.6 }, { "use_power", .9 } } }, psyker_chain_lightning = { "psyker_chain_lightning", { { "charge_heavy", 1.2 }, { "shoot_heavy_hold", 2.2 } } }, psyker_throwing_knives = { "psyker_throwing_knives", { { "shoot", .5 }, { "shoot", .5 }, { "shoot", .5 }, { "shoot", .6 } } },
+	preacher_relic = { "zealot_relic", { { "channel", 3.7 } } }, drone_area_buff = { "adamant_area_buff_drone", { { "instant_aim_drone", .1 }, { "instant_release_drone", 1 } } }, dauntless_drone_area_buff = { "dauntless_area_buff_drone", { { "instant_aim_drone", .1 }, { "instant_release_drone", 1 } } }, broker_stimm_field_crate = { "broker_stimm_field", { { "ability_pressed", .3 }, { "ability_released", .8 } } },
+	psyker_shield = { "psyker_force_field", { { "place_force_field", .7 } } }, psyker_shield_dome = { "psyker_force_field_dome", { { "place_force_field", .7 } } }, dauntless_banner = { "dauntless_banner", { { "place_aim_start", .1 }, { "place_aim_end", 1 } } }, dauntless_beads = { "dauntless_prayer", { { "channel", 1.2 } } },
+	dauntless_whip = { "dauntless_whip", { { "ability_pressed", .8 }, { "ability_pressed", .3 }, { "ability_pressed", .8 } } }, missile_launcher = { "missile_launcher", { { "shoot_charge", 4 } } }, dauntless_syringe_p1_m1 = { "dauntless_syringe", { { "select_aim", .1 }, { "aim_start_close", .2 }, { "use_close", .5 } } },
+}
+A.HAND, A.PRESS = HAND, PRESS
+function A.ability_plan(u, kind, ab)
+	if not ab then return nil end
+	local tn = ab.ability_template
+	-- some abilities carry a template that only marks them as used: what is pressed is the item in the hand
+	local starts = false
+	if tn and AT[tn] and AT[tn].actions then for _, a in pairs(AT[tn].actions) do if a.start_input then starts = true end end end
+	local held = ab.inventory_item_name and HAND[ab.inventory_item_name:match("([%w_]+)$")]
+	if tn and AT[tn] and AT[tn].action_inputs and (starts or not held) then
+		local ai = AT[tn].action_inputs
+		local p = ai.shout_pressed and PRESS.shout or ai.combat_ability_pressed and PRESS.veteran or ai.stance_pressed and PRESS.stance or ai.ability_pressed and PRESS.direct or ai.aim_pressed and { "aim_pressed", ai.aim_released and "aim_released" or nil, tn:find("chordclaw") and 0.6 or 0.15 } or nil
+		if p then return { kind = kind, id = kind .. "_action", press = p, name = tn, ability = ab, use = A.use_of(tn) } end
+	end
+	local item = ab.inventory_item_name
+	if not item and ab.name:find("throwing_knives") then return { kind = kind, quick = "zealot_throwing_knives", name = ab.name, ability = ab, use = "special" } end
+	if not item and ab.name:find("flash_grenade") then return { kind = kind, quick = "quick_flash_grenade", name = ab.name, ability = ab, use = "crowd" } end
+	local h = item and HAND[item:match("([%w_]+)$")]
+	if h and WT[h[1]] then
+		local slot = kind == "combat_ability" and "slot_combat_ability" or "slot_grenade_ability"
+		local it = { name = item, weapon_template = h[1], base_stats = {}, perks = {}, traits = {}, item_type = "WEAPON" }
+		u.items[slot] = it
+		local ok, err = pcall(function () u.weapon_ext:on_wieldable_slot_equipped(it, slot, nil, {}, W.t) end)
+		if ok then return { kind = kind, slot = slot, steps = h[2], repeats = h.repeats or 1, name = h[1], ability = ab, use = A.use_of(h[1]) } end
+		T.missing("ability item " .. h[1] .. ": " .. tostring(err):sub(1, 80))
+		return nil
+	end
+	T.missing("ability " .. tostring(ab.name))
+end
+-- what a thing is good for: decides when the agent reaches for it
+local USE = { krak_grenade = "armour", psyker_smite = "elite", psyker_throwing_knives = "special", ogryn_grenade_friend_rock = "special", missile_launcher = "armour", ogryn_grenade_box = "elite", zealot_dash = "engage", ogryn_charge = "engage", adamant_charge = "engage", cryptic_chordclaw = "elite", zealot_invisibility = "escape", veteran_stealth_combat_ability = "escape", smoke_grenade = "cover", cryptic_force_field = "defend", psyker_force_field = "defend", psyker_force_field_dome = "defend", zealot_relic = "defend", dauntless_syringe = "defend" }
+function A.use_of(n) return USE[n] or "crowd" end
+function A.ready(u, plan)
+	if not plan then return false end
+	local ab = u.ability
+	return ab:can_use_ability(plan.kind) and true or false
+end
+function A.fire(u, plan, t)
+	u.casting = { plan = plan, step = 0, at = t, rep = 1, started = t }
+	u.input.q.weapon_action = nil
+end
+local function cast(u, t)
+	local c = u.casting
+	local p = c.plan
+	if t - c.started > 9 then u.casting = nil u.input.q[p.id or "weapon_action"] = nil if p.slot and u.slot == p.slot then P.wield(u, u.main_slot or "slot_primary", t) end return end
+	if t < c.at then return end
+	if p.press then
+		if u.input.q[p.id] and t - (c.asked or t) > 0.45 then u.input.q[p.id] = nil u.casting = nil return end      -- already done by itself, or refused
+		if not u.input.q[p.id] then c.asked = t end
+		c.step = c.step + 1
+		if c.step == 1 then u.input:press(p.id, p.press[1], p.press[1]) c.at = t + (p.press[3] or 0.05)
+		elseif c.step == 2 and p.press[2] then if u.input.q[p.id] then c.step = 1 return end u.input:press(p.id, p.press[2], p.press[2]) c.at = t + 0.05
+		elseif u.input.q[p.id] == nil then u.casting = nil else c.step = c.step - 1 end
+		return
+	end
+	if p.quick then u.input:press("weapon_action", "grenade_ability", p.quick) u.casting = nil return end
+	if c.step == 0 then
+		u.main_slot = (u.slot == "slot_primary" or u.slot == "slot_secondary") and u.slot or u.main_slot
+		P.wield(u, p.slot, t)
+		c.step, c.at = 1, t + 0.3
+		return
+	end
+	if u.slot ~= p.slot then u.casting = nil u.input.q.weapon_action = nil return end      -- it was used and has been put away
+	local s = p.steps[c.step]
+	if s then
+		if c.pressed then
+			if u.input.q.weapon_action == nil or t - c.pressed_at > 0.8 then u.input.q.weapon_action = nil c.pressed = nil c.step = c.step + 1 c.at = t + s[2] end
+		else u.input:press("weapon_action", s[1], s[1]) c.pressed, c.pressed_at = true, t end
+		return
+	end
+	if c.rep < p.repeats and A.ready(u, p) then c.rep, c.step = c.rep + 1, 1 return end
+	u.casting = nil
+	u.input.q.weapon_action = nil
+	if u.slot == p.slot then P.wield(u, u.main_slot or "slot_primary", t) end
+end
+
+---------------------------------------------------------------- what the agent sees
+local CLASS = {}
+local function class_of(b)
+	local c = CLASS[b.name]
+	if c then return c end
+	local n = b.name
+	if b.tags.monster or n:find("captain") then c = "monster"
+	elseif n == "chaos_ogryn_executor" or n == "chaos_ogryn_bulwark" or n == "chaos_ogryn_houndmaster" or n == "chaos_ogryn_gunner" then c = "carapace"
+	elseif n:find("berzerker") then c = "rager"
+	elseif b.tags.horde or n:find("poxwalker") and not b.tags.special or n:find("infected") or n:find("_melee$") or n:find("vanguard") then c = "horde"
+	else c = "flak" end
+	CLASS[n] = c
+	return c
+end
+A.class_of = class_of
+local DANGER = { renegade_netgunner = 10, chaos_hound = 9, chaos_armored_hound = 9, chaos_hound_mutator = 9, cultist_mutant = 8, cultist_mutant_mutator = 7, renegade_sniper = 9, chaos_poxwalker_bomber = 8, renegade_grenadier = 7, cultist_grenadier = 7, renegade_flamer = 8, cultist_flamer = 8, chaos_poxwalker_spewer = 5,
+	renegade_gunner = 6.5, cultist_gunner = 6.5, chaos_ogryn_gunner = 6.5, renegade_plasma_gunner = 7, renegade_radio_operator = 6, renegade_shocktrooper = 5.5, cultist_shocktrooper = 5.5, renegade_berzerker = 5, cultist_berzerker = 5, renegade_executor = 4.5, chaos_ogryn_executor = 4.5, chaos_ogryn_bulwark = 2.5, chaos_ogryn_houndmaster = 4.5, renegade_assault = 3, cultist_assault = 3, renegade_rifleman = 2.6 }
+local function danger(e) return DANGER[e.breed.name] or (e.breed.tags.monster or e.kind == "captain") and 5.6 or 1 end
+A.danger = danger
+local function look(u, t)                                     -- one pass over the enemies: who is close, who is worth shooting
+	local px, py = u.pos.x, u.pos.y
+	local near, n = u.near, 0
+	local close, front, press, back = 0, 0, 0, 0
+	local cx, cy = 0, 0
+	local best, bs = nil, 0
+	local nearest, nd = nil, 1e9
+	local pack, elites, asleep = 0, 0, 0
+	local hazard, gunner
+	local gd, crowd = 1e9, 0
+	local sb, sbs = nil, 0                                   -- best sleeping target, for opening a fight
+	for i = 1, #W.enemies do
+		local e = W.enemies[i]
+		if HEALTH_ALIVE[e] and e.kind ~= "passive" then
+			local dx, dy = e.pos.x - px, e.pos.y - py
+			local d2 = dx * dx + dy * dy
+			if d2 < 2500 then
+				local d = sqrt(d2)
+				local awake = e.bb.perception.aggro_state == "aggroed"
+				local seen = d < 7 or not e.masked and W.visible_between(px, e.pos.x) and (awake or abs(e.pos.y) <= 6 or abs(dx) <= 9)
+				if awake and (e.gun or e.kind == "flamer" or e.kind == "grenadier" or e.kind == "netgunner") and d < 40 and d < gd then gunner, gd = e, d end
+				if awake and not e.gun and d < 9 and not e.breed.tags.special then crowd = crowd + 1 end
+				if awake and seen and e.kind == "bomber" and d < 7 then hazard = e end
+				if awake and seen and d < nd and e.kind ~= "bomber" then nearest, nd = e, d end
+				if d < 6.5 and awake then
+					n = n + 1
+					near[n] = e
+					e.d_tmp = d
+					if d < 3.4 and not e.staggered_until then close = close + 1 cx, cy = cx + dx, cy + dy press = press + (e.breed.challenge_rating or 1) end
+				end
+				if seen and awake then
+					local w = danger(e)
+					if d < 14 then pack = pack + 1 if e.breed.tags.elite then elites = elites + 1 end end
+					-- worth of shooting it: danger, nearness, how hurt it is, whether friends are on it
+					local s = w * w / (1 + d / 22)
+					if e.tagged and t - e.tagged < 8 and u.co.focus > 0.5 then s = s * 1.5 end
+					if e.holding or e.state == "leap" then s = s * 3 end
+					if e.breed.tags.monster or e.kind == "captain" then s = s * (d < 16 and 1.25 or 0.7) end      -- a boss on top of the group is everybody's target
+					if e.kind == "bomber" and d >= 7.5 and d < 26 then s = s * 2.2 end      -- the one thing that must not arrive
+					if e.kind == "bomber" and d < 7.5 then s = 0 end      -- too close: it would go off in one's face
+					if s > bs and (d > 3 or w > 3) then best, bs = e, s end
+				elseif seen and d < 27 then
+					local w = danger(e)
+					asleep = asleep + 1
+					local s = w * w / (1 + d / 22)
+					if s > sbs then sb, sbs = e, s end
+				end
+			end
+		end
+	end
+	-- a pack that has not noticed anybody: the group opens on it once it is ready
+	if sb and nd > 14 and (W.engage or 0) <= t then
+		if not W.opening_t or t - W.opening_t > 12 then W.opening_t = t + 0.6 + random() end
+		if t >= W.opening_t then best, bs, pack, elites = sb, sbs, pack + asleep, elites end
+	end
+	u.asleep, u.hazard, u.gunner, u.gunner_d, u.crowd = asleep, hazard, gunner, gd, crowd
+	for i = n + 1, u.nnear do near[i] = nil end
+	u.nnear, u.close, u.press = n, close, press
+	u.cx, u.cy = close > 0 and cx / close or 0, close > 0 and cy / close or 0
+	u.best, u.best_s, u.nearest, u.nearest_d, u.pack, u.elites = best, bs, nearest, nd, pack, elites
+end
+
+---------------------------------------------------------------- choosing attacks from the bench table
+local function value(row, cls) local c = row.class[cls] or row.class.horde return c end
+local function best_row(u, group, mix, near)
+	local list = u.policy and u.policy[group]
+	if not list or #list == 0 then return nil, 0 end
+	local br, bv, all = nil, -1, 0
+	for i = 1, #list do
+		local v = 0
+		for cls, n in pairs(mix) do
+			local c = value(list[i], near and group == "ranged" and "near_" .. cls or cls)
+			if c then v = v + n * (c[1] + (cls == "horde" and c[3] * 400 or c[3] * 150)) end
+		end
+		if v > bv then br, bv = list[i], v end
+	end
+	return br, bv
+end
+local mix = {}
+local function ammo_left(u)
+	local s = u.ud:read_component("slot_secondary")
+	if (s.max_ammunition_reserve or 0) <= 0 then return 1, 1 end
+	local clip, cmax = 0, 0
+	for k, v in pairs(s.current_ammunition_clip) do if type(v) == "number" then clip = clip + v end end
+	for k, v in pairs(s.max_ammunition_clip) do if type(v) == "number" then cmax = cmax + v end end
+	return (s.current_ammunition_reserve + clip) / (s.max_ammunition_reserve + cmax), cmax > 0 and clip / cmax or 1, s.current_ammunition_reserve
+end
+A.ammo_left = ammo_left
+local function heat(u)
+	local s = u.ud:read_component("slot_secondary")
+	return max(s.overheat_current_percentage or 0, u.ud:read_component("warp_charge").current_percentage or 0)
+end
+A.heat = heat
+local function use(u, slot, row, target, t)
+	u.target = target
+	if u.slot ~= slot then
+		if t < (u.swap_ok or 0) and (u.slot == "slot_primary" or u.slot == "slot_secondary") and not (slot == "slot_primary" and u.close >= 1) then return end
+		u.swap_ok = t + (u.role == "melee" and 2.6 or 1.6)
+		if u.reloading then u.reloading = nil end
+		P.wield(u, slot, t)
+		u.input.q.weapon_action = nil
+		u.row, u.seq_i, u.pre_i = nil, 1, 1
+		u.next_attack = t + 0.05
+	end
+	if u.row ~= row then
+		-- a combination once begun is finished: nobody drops a half-drawn charge because the target changed
+		if u.row and (u.seq_i > 1 or u.pre_i > 1 and u.pre_i <= #u.row.prefix) and t - (u.pressed_at or 0) < 3.6 then return end
+		if u.row and u.input.q.weapon_action then u.input.q.weapon_action = nil end
+		u.row, u.seq_i, u.pre_i = row, 1, 1
+	end
+end
+local function mix_near(u)
+	for k in pairs(mix) do mix[k] = nil end
+	for i = 1, u.nnear do local e = u.near[i] if e.d_tmp < 4 then local c = class_of(e.breed) mix[c] = (mix[c] or 0) + (c == "horde" and 0.15 or c == "monster" and 1.6 or 1) end end
+	return mix
+end
+local function melee_target(u)                                -- faces where the most enemies stand, elites and attackers first
+	local best, bs = nil, -1
+	for i = 1, u.nnear do
+		local e = u.near[i]
+		local d = e.d_tmp
+		if d < 4.2 and HEALTH_ALIVE[e] and e.kind ~= "bomber" then
+			local s = 1 + (danger(e) - 1) * 0.6 * u.sk.priority + (e.attack and e.attack.target == u and 0.6 or 0) + (d < 2.6 and 1.5 or 0) - (e.staggered_until and 0.2 or 0)
+			local ex, ey = e.pos.x - u.pos.x, e.pos.y - u.pos.y
+			for j = 1, u.nnear do local o = u.near[j] if o ~= e and o.d_tmp < 3 then local dot = (ex * (o.pos.x - u.pos.x) + ey * (o.pos.y - u.pos.y)) / max(0.3, d * o.d_tmp) if dot > 0.6 then s = s + 0.35 end end end
+			if e == u.target then s = s + 0.6 end
+			if s > bs then best, bs = e, s end
+		end
+	end
+	return best
+end
+-- weapons that need no ammunition or cooling can be used freely; the rest is saved as it runs low
+local function decide(u, t)
+	local sk = u.sk
+	local ammo, clip = ammo_left(u)
+	local hot = heat(u)
+	local mt = melee_target(u)
+	local locked = u.close >= 1 or u.nearest_d < 3.6
+	-- somebody is being held: that comes first
+	local h = u.rescue_target
+	if h and HEALTH_ALIVE[h] then
+		local d = E.dist(u, h)
+		if d < 3.2 then for k in pairs(mix) do mix[k] = nil end mix[class_of(h.breed)] = 1 local row = best_row(u, "melee", mix, true) if row then use(u, "slot_primary", row, h, t) return end end
+		if ammo > 0.02 and hot < 0.95 then for k in pairs(mix) do mix[k] = nil end mix.special = 1 local row = best_row(u, "ranged", mix) if row then use(u, "slot_secondary", row, h, t) return end end
+	end
+	if u.reloading and not locked then return end
+	if not u.nearest and u.best and (clip < 0.4 or hot > 0.6) then u.best = nil end      -- not with an empty gun
+	local tgt = u.best
+	if tgt and random() > sk.priority then tgt = u.nearest end
+	local urgent = tgt and (danger(tgt) >= 5 and u.nearest_d > 2.4 and u.close <= 2 or tgt.kind == "bomber" and u.close <= 1)
+	if locked and not (urgent and u.close <= 1) then
+		local m = mix_near(u)
+		local row, v = best_row(u, "melee", m, true)
+		local rr, rv = best_row(u, "ranged", m, true)
+		if rr and ammo > 0.12 and hot < (u.caster and 0.88 or 0.8) and clip > 0 and not u.reloading then
+			-- a gun in a melee gives up blocking and pushing; scarce ammunition is worth more than its damage
+			local cost = (rr.class.near_horde or rr.class.horde)[4]
+			local scarce = cost > 0.01 and (0.45 + 0.45 * ammo) or 0.85
+			if u.caster and rv > v * 0.6 or rv * scarce * (u.role == "ranged" and 1 or 0.8) > v * 1.15 then use(u, "slot_secondary", rr, mt or tgt, t) return end
+		end
+		if row and mt then
+			if u.slot == "slot_primary" and u.row and random() < sk.sloppy * 0.3 then return end
+			if random() < sk.sloppy then row = u.policy.melee[random(#u.policy.melee)] if row.name:find("S") then row = u.policy.melee[1] end end
+			if u.row and u.slot == "slot_primary" and u.row_until and t < u.row_until and u.target and HEALTH_ALIVE[u.target] and E.dist(u, u.target) < 4 then u.target = mt return end
+			u.row_until = t + 1.2 + random() * 1.5
+			use(u, "slot_primary", row, mt, t)
+			return
+		end
+	end
+	-- blade fighters draw the gun for what matters or while nothing is near, not for every rifleman
+	if tgt and u.role == "melee" and not u.caster and u.slot ~= "slot_secondary" and danger(tgt) < 5 and u.nearest_d < 11 then tgt = nil end
+	if tgt and u.role == "melee" and not u.caster and clip <= 0.05 and u.nearest_d < 11 then tgt = nil end      -- no reloading in the thick of it
+	if tgt and not u.in_cover then
+		local d = E.dist(u, tgt)
+		local cls = class_of(tgt.breed)
+		for k in pairs(mix) do mix[k] = nil end
+		mix[danger(tgt) >= 6 and cls == "flak" and "special" or cls] = 1
+		local row, v = best_row(u, "ranged", mix)
+		local w = danger(tgt)
+		-- ammunition is scarce at Havoc 40: common enemies are left for the blade unless the gun runs on heat or peril
+		local free = row and row.class.horde[4] <= 0.01
+		local worth = free or w >= 4 and ammo > 0.03 or w >= 2.5 and ammo > 0.3 or u.role == "ranged" and ammo > 0.35 or ammo > 0.9
+		-- flamers, purgatus and the like only reach a few metres
+		local short = row and row.class.special[1] < 0.2 * row.class.near_horde[1]
+		if row and v > 40 and worth and hot < (u.caster and 0.88 or 0.82) and d > 2.2 and (not short or d < 9) and not tgt.masked and W.visible_between(u.pos.x, tgt.pos.x) then use(u, "slot_secondary", row, tgt, t) return end
+	end
+	if mt then local m = mix_near(u) local row = best_row(u, "melee", m, true) if row then use(u, "slot_primary", row, mt, t) return end end
+	-- nothing in reach: look at the nearest one, tidy up
+	u.target = u.nearest
+	if hot > 0.35 and u.nearest_d > 6 or hot > 0.8 then u.vent = true end
+	if clip < 0.55 and ammo > 0.02 and u.nearest_d > (u.role == "melee" and 14 or 7) and (select(3, ammo_left(u)) or 1) > 0 then u.want_reload = true end
+	if u.slot == "slot_secondary" and u.nearest_d < 8 and not u.reloading and not u.caster then P.wield(u, "slot_primary", t) u.row = nil end
+end
+
+---------------------------------------------------------------- pressing the buttons
+-- a short fixed series of presses (block, push, follow-up); anything the weapon does not accept in time is dropped
+local function run_macro(u, t)
+	local m = u.macro
+	local q = u.input.q
+	if q.weapon_action and t - m.at > 0.55 then q.weapon_action = nil u.macro = nil return end
+	if q.weapon_action then return end
+	if t < m.at + (m.wait or 0) then return end
+	m.i = m.i + 1
+	local tok = m[m.i]
+	if not tok then u.macro = nil u.seq_i, u.pre_i = 1, 1 return end
+	u.input:press("weapon_action", tok, tok)
+	m.at, m.wait = t, tok == "push" and 0.25 or 0
+end
+local function wants_push(u, t)
+	if u.slot ~= "slot_primary" or t < (u.push_at or 0) or u.close < 3 then return false end
+	local inputs = WT[u.build.melee.template].action_inputs
+	if not inputs.push or u.ud:read_component("stamina").current_fraction < 0.35 then return false end
+	local tight = 0
+	for i = 1, u.nnear do local e = u.near[i] if e.d_tmp < 2.5 and not e.staggered_until and not e.breed.tags.monster then tight = tight + 1 end end
+	if tight < 3 then return false end
+	u.push_at = t + (random() < u.sk.push and 1.6 or 4) + random()
+	return true
+end
+local function press_attack(u, t)
+	if u.macro then return run_macro(u, t) end
+	if wants_push(u, t) then u.input.q.weapon_action = nil u.macro = { "block", "push", WT[u.build.melee.template].action_inputs.push_follow_up and "push_follow_up" or nil, i = 0, at = t } E.count("push") return run_macro(u, t) end
+	local row = u.row
+	local q = u.input.q
+	if u.slot ~= "slot_secondary" then u.reloading = nil end
+	-- venting or reloading that a held charge does not let through: put the weapon away and take it out again
+	if (u.vent or u.reloading) and u.slot == "slot_secondary" then
+		if q.weapon_action and u.ud:read_component("weapon_action").current_action_name ~= "action_wield" then u.stuck_t = u.stuck_t or t else u.stuck_t = nil end
+		if u.stuck_t and t - u.stuck_t > 1 then u.stuck_t = nil q.weapon_action = nil P.wield(u, "slot_primary", t) P.wield(u, "slot_secondary", t) E.count("unstuck hands") return end
+	else u.stuck_t = nil end
+	if u.slot == "slot_secondary" then
+		local ammo, clip, reserve = ammo_left(u)
+		if reserve and reserve <= 0 then                                   -- nothing left to load
+			u.want_reload, u.reloading = nil, nil
+			if clip <= 0.001 and q.weapon_action == nil then P.wield(u, "slot_primary", t) u.row = nil return end
+		end
+		if (clip <= 0.001 or u.want_reload) and ammo > 0.01 and (reserve or 1) > 0 and not u.reloading then u.reloading, u.want_reload = t, nil q.weapon_action = nil end
+		if u.reloading then
+			local cur = u.ud:read_component("weapon_action").current_action_name
+			local rin = B.reload_input(WT[u.build.ranged.template])
+			if clip > 0.98 or t - u.reloading > 8 or not rin or clip > 0 and cur == "none" and t - u.reloading > 1.2 then u.reloading = nil q.weapon_action = nil u.seq_i, u.pre_i = 1, 1
+			elseif not q.weapon_action and not cur:find("reload") then u.input:press("weapon_action", rin, rin) end
+			return
+		end
+		if u.vent then
+			if heat(u) < 0.12 or u.close >= 2 then u.vent = nil q.weapon_action = nil if u.input.last == "vent" then u.input:press("weapon_action", "vent_release", "vent_release") end return end
+			if not q.weapon_action and not u.ud:read_component("weapon_action").current_action_name:find("vent") then u.input:press("weapon_action", "vent", "vent") end
+			return
+		end
+	elseif u.want_reload or u.vent then
+		if u.nearest_d > 7 then P.wield(u, "slot_secondary", t) u.row = nil return else u.want_reload, u.vent = nil, nil end
+	end
+	local tg = u.target
+	if u.in_cover and u.slot == "slot_secondary" and not u.reloading then local _, clip = ammo_left(u) if clip < 0.6 then u.want_reload = true end if heat(u) > 0.4 then u.vent = true end end
+	if not row or not tg or not HEALTH_ALIVE[tg] or u.in_cover then if q.weapon_action and not u.blocking then q.weapon_action = nil end return end
+	local melee = u.slot == "slot_primary"
+	if melee and E.dist(u, tg) > 3.3 + tg.size then return end
+	if q.weapon_action then
+		if t - (u.pressed_at or 0) > 1.7 then q.weapon_action = nil u.seq_i, u.pre_i = 1, 1 end
+		return
+	end
+	if t < u.next_attack then return end
+	local tok
+	if u.pre_i <= #row.prefix then tok = row.prefix[u.pre_i] else tok = row.loop[u.seq_i] end
+	if tok:sub(1, 1) == "~" and not B.waited(u, tok, t - (u.pressed_at or t)) then return end
+	if u.pre_i <= #row.prefix then u.pre_i = u.pre_i + 1
+	else
+		u.seq_i = u.seq_i + 1
+		if u.seq_i > #row.loop then u.seq_i = 1 if melee then u.next_attack = t + u.sk.idle * -log(max(0.05, random())) * 0.5 end end
+	end
+	if tok:sub(1, 1) ~= "~" then u.input:press("weapon_action", tok, tok) end
+	u.pressed_at = t
+	if tok:find("attack") then u.stat.swings = u.stat.swings + 1 end
+end
+
+---------------------------------------------------------------- answering attacks
+local function away_from(u, e, side)
+	local dx, dy = u.pos.x - e.pos.x, u.pos.y - e.pos.y
+	local d = max(0.1, sqrt(dx * dx + dy * dy))
+	dx, dy = dx / d, dy / d
+	local s = side or (u.pos.y > 8 and -1 or u.pos.y < -8 and 1 or (random() < 0.5 and 1 or -1))
+	local lx, ly = -dy * s, dx * s
+	return dx, dy, lx, ly
+end
+local function react(u, t)
+	local inc = u.incoming
+	local sk = u.sk
+	local n = 0
+	-- a grab, a sniper or an overhead on its way: the dodge is kept for that one, smaller blows are blocked instead
+	local big
+	for i = 1, #inc do local a = inc[i] if a.act and (a.grab or a.sniper) and a.at > t and a.at - t < 0.9 then big = a end end
+	u.big_at = big and big.at or nil
+	for i = 1, #inc do
+		local a = inc[i]
+		local e = a.e
+		local live = t <= a.at + 0.05 and (HEALTH_ALIVE[e] or a.ground) and not (a.attack and e.attack ~= a.attack) and not (e.staggered_until and not a.ground)
+		if live then
+			if not a.done and t >= a.seen + sk.react * (0.8 + 0.4 * random()) then
+				a.done = true
+				local tags = e.breed.tags
+				local p = a.grab and sk.avoid_grab or a.sniper and sk.avoid_sniper or a.burst and sk.avoid_shot or a.blast and sk.avoid_blast or a.ground and sk.avoid_blast or (tags.elite or tags.ogryn or tags.monster or e.kind == "captain") and sk.avoid_heavy or sk.avoid_light
+				-- attention is limited: a crowd, an attacker behind one's back, being busy
+				local dx, dy = e.pos.x - u.pos.x, e.pos.y - u.pos.y
+				local d = max(0.1, sqrt(dx * dx + dy * dy))
+				local dot = (dx * (u.face_x or 1) + dy * (u.face_y or 0)) / d
+				local load = max(0, u.close - 2) * 0.05 + (dot < -0.2 and 0.5 or dot < 0.4 and 0.2 or 0) + (u.helping and 0.35 or 0) + (u.casting and 0.3 or 0)
+				if a.grab or a.sniper then load = load * 0.35 end             -- hounds, trappers, mutants and snipers announce themselves loudly
+				local kind = a.grab and "grab" or a.sniper and "sniper" or a.burst and "burst" or a.blast and "blast" or a.ground and "ground" or tags.monster and "monster" or (tags.elite or tags.ogryn or e.kind == "captain") and "heavy" or "light"
+				E.count("seen " .. kind)
+				if a.attack then a.attack.kind = kind end
+				if random() < sigm(logit(p) - load) then a.act = true a.lead = e.kind == "mutant" and 0.24 + 0.1 * random() or 0.14 + 0.16 * random() if a.attack then a.attack.answered = true end else E.count("missed " .. kind) end
+			end
+			if a.act then
+				if a.blast then
+					-- with a blade in hand it is met and shoved away as it lands; otherwise away from it at once
+					local d = E.dist(u, e)
+					if not a.plan then a.plan = not u.casting and not u.reloading and not u.using and u.ud:read_component("stamina").current_fraction > 0.15 and random() < sk.avoid_blast * 0.8 and "shove" or "flee" end
+					if a.plan == "shove" and d >= 3 and t < a.at - 0.3 then u.stands_for = e u.stands_until = a.at
+					else
+						a.act = nil
+						u.stands_for = nil
+						if a.plan == "shove" and d < 3.4 then
+							local dx, dy = (e.pos.x - u.pos.x) / max(d, 0.3), (e.pos.y - u.pos.y) / max(d, 0.3)
+							e.pos.x, e.pos.y = e.pos.x + dx * 4.5, max(-13, min(13, e.pos.y + dy * 4.5))
+							E.interrupt(e, "pushed") Stamina.drain(u, 1, t) E.count("burster shoved")
+							u.flee, u.flee_from = t + 1.1, e.pos
+						else
+							u.flee, u.flee_from = a.at + 0.05, e.pos
+							local ax, ay = away_from(u, e) PL.dodge(u, ax, ay)
+						end
+					end
+				elseif a.ground then
+					if t >= a.at - 1 then u.flee, u.flee_from = t + 1.4, a.ground a.act = nil end
+				elseif a.burst then
+					if t >= a.at - 0.25 then
+						a.act = nil
+						local d = E.dist(u, e)
+						if not a.flame and d > 6 and u.close == 0 and random() < sk.cover then u.cover_from, u.cover_until = t + 0.35 + random() * 0.4, t + 1.8 + random() * 1.8
+						else u.strafe_until, u.strafe_side = t + 1.4, random() < 0.5 and 1 or -1 local _, _, lx, ly = away_from(u, e) if PL.dodge(u, lx, ly) then u.slide_until = t + 1.15 end end
+					end
+				elseif t >= a.at - a.lead then
+					a.act = nil
+					local ax, ay, lx, ly = away_from(u, e, u.dodge_side)
+					local ok
+					if big and a ~= big and not a.grab and not a.sniper then ok = false
+					elseif a.pushable and u.slot == "slot_primary" and a.lead < 0.5 and random() < 0.35 then u.pushing_until = a.at + 0.15 if a.blast then require("scripts/utilities/attack/stagger").force_stagger(e, "medium", V3(-ax, -ay, 0), 1.5, 1, 0.3, u) u.flee, u.flee_from = t + 1, e.pos end ok = true
+					elseif a.grab or a.sniper then ok = PL.dodge(u, lx, ly)
+					elseif a.blast then ok = PL.dodge(u, ax, ay) u.flee, u.flee_from = t + 0.8, e.pos
+					elseif u.close >= 3 then ok = PL.dodge(u, ax * 0.85 + lx * 0.5, ay * 0.85 + ly * 0.5)
+					else ok = PL.dodge(u, lx * 0.85 + ax * 0.5, ly * 0.85 + ay * 0.5) end
+					if not ok and (a.grab or a.sniper) and t < a.at - 0.03 then a.act = true a.lead = 1      -- not possible this instant: again at once
+					elseif ok then u.dodge_side = random() < 0.65 and u.dodge_side or (random() < 0.5 and 1 or -1)
+					elseif u.mv.is_dodging and not (big and a ~= big) then                                 -- the dodge under way covers this one too
+					elseif u.slot == "slot_primary" and not a.grab and not a.blast and u.ud:read_component("stamina").current_fraction > 0.12 then u.blocking = a.at + 0.12 u.stat.blocks = u.stat.blocks + 1 end
+				end
+			end
+			n = n + 1
+			inc[n] = a
+		end
+	end
+	for i = #inc, n + 1, -1 do inc[i] = nil end
+	if u.blocking then
+		local cur = u.ud:read_component("block").is_blocking
+		if t > u.blocking then if cur or u.input.q.weapon_action == "block" then u.input:press("weapon_action", "block_release", "block_release") end u.blocking = nil u.seq_i, u.pre_i = 1, 1
+		elseif not cur and u.input.q.weapon_action ~= "block" then u.input:press("weapon_action", "block", "block") end
+	end
+end
+
+-- being shot at: get behind something if nothing is at one's throat, otherwise keep dodging and sliding
+local function under_fire(u, t)
+	local by = u.fired_by
+	if not by or t - (u.fired_on or -9) > 0.45 or not HEALTH_ALIVE[by] or t < (u.fire_think or 0) then return end
+	u.fire_think = t + 0.25 + 0.2 * random()
+	if (u.big_at or 0) > t then return end                            -- the dodge is kept for the grab that is coming
+	if u.in_cover or u.cover_until or E.dist(u, by) < 4.5 or random() > u.sk.avoid_shot then return end
+	if u.close == 0 and not u.helping and not u.using and not u.casting and random() < u.sk.cover then
+		u.cover_from, u.cover_until, u.cover_side = t + 0.3 + random() * 0.5, t + 1.6 + random() * 2, random() < 0.5 and 1 or -1
+	else
+		local _, _, lx, ly = away_from(u, by, u.strafe_side)
+		if PL.dodge(u, lx, ly) then u.slide_until = t + 1.15 u.strafe_side = -(u.strafe_side or 1) end
+	end
+end
+
+---------------------------------------------------------------- when to use the ability and the blitz
+local function abilities(u, t)
+	if u.casting or t < u.ability_at then return end
+	u.ability_at = t + 0.25
+	local shot_at = t - (u.fired_on or -9) < 0.8
+	local tough = u.tough:current_toughness_percent()
+	local hp = u.health:current_health_percent()
+	local sk = u.sk
+	-- how badly it is needed right now
+	local trouble = (tough < 0.35 and 1 or 0) + (hp < 0.4 and 0.7 or 0) + u.close * 0.18 + u.elites * 0.35 + (u.rescue_target and 1 or 0)
+	local c = u.combat
+	if c and A.ready(u, c) then
+		local need = c.use == "escape" and 1.6 or c.use == "defend" and 1.3 or 1.1
+		if c.use == "elite" then need = u.elites >= 1 and u.nearest_d < 5 and 0.5 or 2.2 elseif c.use == "engage" then need = u.pack >= 5 and 0.8 or 1.5 end
+		if (W.t - (W.team_ability_t or -99)) < 5 and random() < u.co.stagger_abilities then need = need + 0.9 end
+		if c.name:find("psyker_shout") and heat(u) > 0.72 then trouble = trouble + 1.5 end      -- the shout empties the peril: that is what it is kept for
+		if trouble >= need then
+			u.want_ability = u.want_ability or t + sk.ability_delay * -log(max(0.05, random())) * 0.7
+			if t >= u.want_ability and random() < sk.ability_sense then
+				u.want_ability = nil
+				if u.nearest then u.target = u.nearest end
+				A.fire(u, c, t)
+				u.stat.abilities = u.stat.abilities + 1
+				W.team_ability_t = t
+				return
+			end
+		else u.want_ability = nil end
+	end
+	local b = u.blitz
+	if b and t >= u.blitz_at and A.ready(u, b) and not u.in_cover and not (shot_at and b.steps and random() < sk.ability_sense) then
+		local tg
+		if b.use == "crowd" or b.use == "cover" then if u.pack >= 7 or u.elites >= 2 or trouble > 1.6 then tg = A.cluster(u) end
+		elseif (b.use == "armour" or b.use == "elite") and u.pack < 14 then for i = 1, #W.enemies do local e = W.enemies[i] if HEALTH_ALIVE[e] and (e.bb.perception.aggro_state == "aggroed" or u.nearest_d > 14) then local cl = class_of(e.breed) if (cl == "carapace" or cl == "monster" or (b.use == "elite" and e.breed.tags.elite)) and E.dist(u, e) < 20 and W.visible_between(u.pos.x, e.pos.x) then tg = e break end end end
+		elseif b.use == "special" then if u.best and danger(u.best) >= 5 and E.dist(u, u.best) < 28 then tg = u.best end
+		elseif b.use == "defend" then if trouble > 1.2 then tg = u.nearest end end
+		if tg and (u.close <= (b.steps and b.steps[1][2] > 0.5 and 0 or 2) or b.use == "defend") then
+			u.target = tg
+			A.fire(u, b, t)
+			u.stat.blitzes = u.stat.blitzes + 1
+			u.blitz_at = t + sk.blitz_every * (0.5 + random())
+		else u.blitz_at = t + 0.5 end
+	end
+end
+function A.cluster(u)                                         -- the enemy with the most others round it, in throwing range
+	local best, bs
+	for i = 1, #W.enemies do
+		local e = W.enemies[i]
+		if HEALTH_ALIVE[e] and (e.id + floor(W.t)) % 3 == 0 then
+			local d = E.dist(u, e)
+			if d < 20 and W.visible_between(u.pos.x, e.pos.x) then
+				local s = 0
+				for j = 1, #W.enemies do local o = W.enemies[j] if HEALTH_ALIVE[o] and abs(o.pos.x - e.pos.x) < 5 and abs(o.pos.y - e.pos.y) < 5 then s = s + (o.breed.challenge_rating or 1) end end
+				if not bs or s > bs then best, bs = e, s end
+			end
+		end
+	end
+	return best
+end
+
+---------------------------------------------------------------- walking
+local SPEED = 4.0
+local SPRINT_COST = 1.0                                     -- stamina a second, the usual weapon value
+local function step(u, tx, ty, speed, dt, stop)
+	local dx, dy = tx - u.pos.x, ty - u.pos.y
+	local d = sqrt(dx * dx + dy * dy)
+	if d <= (stop or 0.1) then return end
+	local s = min(d, speed * dt)
+	u.mx, u.my = u.mx + dx / d * s, u.my + dy / d * s
+end
+local function move(u, t, dt)
+	u.mx, u.my = 0, 0
+	local v = SPEED * (u.buffs:stat_buffs().movement_speed or 1)
+	local run = v * 1.3
+	if u.cover_until then u.in_cover = t >= u.cover_from and t < u.cover_until and u.close == 0 if t >= u.cover_until or u.close > 0 then u.cover_until, u.in_cover = nil, nil end end
+	local sprint, dash
+	if u.hazard and HEALTH_ALIVE[u.hazard] and not (u.stands_for == u.hazard and t < (u.stands_until or 0)) and not (u.flee and t < u.flee) and E.dist(u, u.hazard) < 6.5 then u.flee, u.flee_from = t + 0.2, u.hazard.pos end
+	if u.flee and t < u.flee then local dx, dy = u.pos.x - u.flee_from.x, u.pos.y - u.flee_from.y local d = max(0.1, sqrt(dx * dx + dy * dy)) step(u, u.pos.x + dx / d * 5, u.pos.y + dy / d * 5 + 0.01, run, dt)
+	elseif u.helping and u.goal then step(u, u.goal.pos.x, u.goal.pos.y, run, dt, u.reach_goal or 1.2) sprint = true
+	elseif u.cover_until and t < u.cover_from and u.fired_by and u.close == 0 then
+		local _, _, lx, ly = away_from(u, u.fired_by, u.cover_side)
+		step(u, u.pos.x + lx * 5, u.pos.y + ly * 5 + 0.01, run, dt)
+		sprint, dash = true, true
+	elseif u.in_fire then local l = u.in_fire local dx, dy = u.pos.x - l.pos.x, u.pos.y - l.pos.y local d = max(0.1, sqrt(dx * dx + dy * dy)) step(u, u.pos.x + dx / d * 6 + 0.01, u.pos.y + dy / d * 6, run, dt)
+	else
+		local tg = u.target
+		if u.strafe_until and t < u.strafe_until and tg then local _, _, lx, ly = away_from(u, tg, u.strafe_side) step(u, u.pos.x + lx * 5, u.pos.y + ly * 5, v, dt) end
+		-- toughness gone: out of reach for a moment, blade up, towards the others, until it has come back a little
+		local tp = u.tough:current_toughness_percent()
+		if tp < 0.25 and t >= (u.back_ok or 0) and (u.close >= 1 or t - (u.fired_on or -9) < 0.6) then
+			u.back_ok = t + 3.5
+			if random() < u.sk.give_ground then u.back_until = t + 1.3 + random() E.count("backed off") if u.close >= 1 then local e = u.nearest if e then local ax, ay = away_from(u, e) PL.dodge(u, ax, ay) end end end
+		end
+		if u.back_until and t < u.back_until and tp < 0.6 then
+			local d = max(0.1, sqrt(u.cx * u.cx + u.cy * u.cy))
+			local bx, by = u.close >= 1 and -u.cx / d or -1, u.close >= 1 and -u.cy / d or 0
+			local hx, hy = W.anchor.x - 3 - u.pos.x, -u.pos.y
+			local h = max(0.1, sqrt(hx * hx + hy * hy))
+			step(u, u.pos.x + (bx + hx / h * 0.5) * 5, u.pos.y + (by + hy / h * 0.5) * 5, run, dt)
+			sprint = true
+			if u.slot == "slot_primary" and u.close >= 1 and u.ud:read_component("stamina").current_fraction > 0.1 then u.blocking = max(u.blocking or 0, t + 0.12) end
+		elseif u.close >= 1 and u.arc and u.arc < 3 then                     -- holding a spot: only side steps
+			if t > (u.circle_t or 0) then u.circle_t, u.circle = t + 0.6 + random(), random() < 0.5 and 1 or -1 end
+			local lx, ly = -sin(u.arc_dir) * u.circle, cos(u.arc_dir) * u.circle
+			step(u, u.pos.x + lx * 5, u.pos.y + ly * 5, v * 0.3 * u.sk.footwork, dt)
+		elseif u.close >= 1 and (u.nearest_d or 9) < 3.6 then            -- never standing still in a melee: backing off and circling
+			local d = max(0.1, sqrt(u.cx * u.cx + u.cy * u.cy))
+			local bx, by = -u.cx / d, -u.cy / d
+			if t > (u.circle_t or 0) then u.circle_t, u.circle = t + 1.2 + 2 * random(), random() < 0.5 and 1 or -1 end
+			local lx, ly = -by * u.circle, bx * u.circle
+			local hx, hy = W.anchor.x - u.pos.x, -u.pos.y              -- back towards the others once far out
+			local h = max(0.1, sqrt(hx * hx + hy * hy))
+			local pull = max(0, min(1.2, (h - 5) / 6))
+			local vx, vy = bx * 0.8 + lx * 0.6 + hx / h * pull, by * 0.8 + ly * 0.6 + hy / h * pull
+			step(u, u.pos.x + vx * 5, u.pos.y + vy * 5, v * u.sk.footwork * (u.close >= 3 and 1 or 0.7), dt)
+		elseif tg and HEALTH_ALIVE[tg] and u.slot == "slot_primary" and u.nearest_d > 2.3 and (u.nearest_d < 9) and not u.in_cover then
+			local e = u.nearest
+			if u.tough:current_toughness_percent() > 0.2 or e.gun then step(u, e.pos.x, e.pos.y, v, dt, 1.9) end
+		end
+		-- shooters left standing are run down: melee fighters go all the way, the others to a sure distance
+		local hunting
+		if u.gunner and HEALTH_ALIVE[u.gunner] and (u.crowd or 0) <= 3 and u.close == 0 and not u.in_cover and not W.anchor.fall_back and u.health:current_health_percent() > 0.3 and u.tough:current_toughness_percent() > 0.35 then
+			local want = u.role == "ranged" and 9 or 1.9
+			if u.gunner_d > want and u.gunner_d < 34 then step(u, u.gunner.pos.x, u.gunner.pos.y, run, dt, want) sprint, hunting = true, true end
+		end
+		-- drift back to one's place in the group
+		local ax, ay = W.anchor.x + cos(u.off_a) * u.co.spread * (u.role == "ranged" and 1.1 or 1) - (u.role == "ranged" and 1.5 or 0), sin(u.off_a) * u.co.spread
+		local dx, dy = ax - u.pos.x, ay - u.pos.y
+		local d = sqrt(dx * dx + dy * dy)
+		if d > 1.2 and not (hunting and d < 22) then
+			local w = u.close > 0 and (d > 7 and 0.6 or 0) or u.nearest_d < 6 and 0.5 or 1
+			if d > 12 or W.anchor.fall_back and d > 5 then w = 1.25 end
+			step(u, ax, ay, v * w * min(1, d / 3), dt)
+		end
+	end
+	if u.cs.state_name == "walking" and (u.busy_until or 0) <= t then
+		if (u.mx ~= 0 or u.my ~= 0) and #T.list > 0 and not u.in_fire then
+			local nx, ny = u.pos.x + u.mx * 4, u.pos.y + u.my * 4            -- looking a few steps ahead
+			local l = T.fire_at({ x = nx, y = ny })
+			if l and t >= (u.fire_seen or 0) then
+				if random() < 0.004 / max(0.05, u.sk.look) then u.fire_seen = t + 1      -- overlooked it
+				else
+					local ox, oy = u.pos.x - l.pos.x, u.pos.y - l.pos.y
+					local d = max(0.1, sqrt(ox * ox + oy * oy))
+					ox, oy = ox / d, oy / d
+					local inward = -(u.mx * ox + u.my * oy)
+					if inward > 0 then u.mx, u.my = u.mx + ox * inward, u.my + oy * inward end      -- along its edge
+				end
+			end
+		end
+		u.pos.x, u.pos.y = max(0, min(W.level.length, u.pos.x + u.mx)), max(-12.5, min(12.5, u.pos.y + u.my))
+		local s = sqrt(u.mx * u.mx + u.my * u.my) / dt
+		u.loc.velocity_current = V3(u.mx / dt, u.my / dt, 0)
+		local sliding = u.slide_until and t < u.slide_until
+		u.mv.method = sliding and "sliding" or sprint and s > v and "sprint" or s > 0.3 and "walking" or "idle"
+		u.mv.is_dodging = sliding and true or false                -- a slide counts as dodging in the game
+		local sc = u.ud:write_component("sprint_character_state")
+		local st = u.ud:read_component("stamina")
+		sc.is_sprinting = u.mv.method == "sprint" and st.current_fraction > 0
+		if sc.is_sprinting then
+			Stamina.drain(u, dt * SPRINT_COST, t)
+			if dash or s > 0.1 then u.ud:write_component("first_person").rotation = Quaternion.look(V3(u.mx, u.my, 0)) end
+		end
+	end
+end
+
+---------------------------------------------------------------- one tick of one player's mind
+function A.think(u, dt, t)
+	if u.gone then return end
+	if u.downed or u.disabled or (u.busy_until or 0) > t then u.macro = nil if #u.incoming > 12 then u.incoming = {} end u.casting = nil u.in_cover = nil u.reloading = nil return end
+	if u.cs.state_name ~= "walking" then u.ud:write_component("sprint_character_state").is_sprinting = false end
+	if u.cs.state_name == "stunned" then u.seq_i, u.pre_i = 1, 1 end
+	if floor(t * 20 + 0.5) % 2 == u.index % 2 then look(u, t) end
+	react(u, t)
+	under_fire(u, t)
+	if u.using then                                              -- reviving, freeing, healing: hands are busy
+		u.input.q.weapon_action = nil
+		move(u, t, dt)
+		return
+	end
+	if u.casting then cast(u, t)
+	else
+		abilities(u, t)
+		if not u.casting then
+			if t >= u.think_at or not (u.target and HEALTH_ALIVE[u.target]) then u.think_at = t + 0.2 + 0.15 * random() if t >= (u.look_until or 0) then decide(u, t) end end
+			if not u.blocking and not (u.cover_until and t < u.cover_from) then press_attack(u, t) end
+		end
+	end
+	if u.target and u.target.minion and danger(u.target) >= 4 and not u.target.tagged and random() < u.co.focus * 0.1 then u.target.tagged = t end
+	move(u, t, dt)
+end

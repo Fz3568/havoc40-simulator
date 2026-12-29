@@ -1,0 +1,80 @@
+# Everything a run is asked to do and everything it finds is encrypted: these logs and files are public. Started by hand only, so the key
+# never meets code from a fork or a pull request; it is given to the unlock and lock steps and to nothing else.
+name: sim
+on:
+  workflow_dispatch:
+    inputs:
+      spec: { description: "encrypted (h40/cloud.py makes it)", required: true, type: string }
+      shards: { description: "how many machines", default: "8", type: string }
+permissions: { contents: read }
+env: { SOURCE_COMMIT: 185d23f0469d9e90bf3db0f91dae99052ff35935, H40_SOURCE: "${{ github.workspace }}/source", H40_WORK: "${{ github.workspace }}/work", PYTHONUNBUFFERED: "1" }
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs: { list: "${{ steps.l.outputs.list }}" }
+    steps:
+      - id: l
+        env: { N: "${{ inputs.shards }}" }
+        run: python3 -c "import os,json; print('list='+json.dumps(list(range(int(os.environ['N'])))))" >> "$GITHUB_OUTPUT"
+  play:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy: { fail-fast: false, matrix: { shard: "${{ fromJson(needs.plan.outputs.list) }}" } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - uses: actions/cache@v4
+        id: src
+        with: { path: source, key: "source-${{ env.SOURCE_COMMIT }}" }
+      - name: game scripts from their public mirror
+        if: steps.src.outputs.cache-hit != 'true'
+        run: |
+          git init -q source && cd source && git remote add origin https://github.com/Aussiemon/Darktide-Source-Code
+          git fetch -q --depth 1 origin "$SOURCE_COMMIT" && git checkout -q FETCH_HEAD && rm -rf .git
+      - run: pip install -q lupa==2.8 numpy==2.5.4
+      - name: unlock
+        env: { H40_KEY: "${{ secrets.H40_KEY }}", SPEC: "${{ inputs.spec }}" }
+        run: python -m h40.vault unlock
+      - name: play
+        env: { N: "${{ inputs.shards }}", SHARD: "${{ matrix.shard }}" }
+        run: |
+          mkdir -p work/out; export H40_WORKERS=$(nproc)
+          if python -m h40.cloud run spec.json "$SHARD" "$N" > work/out/log.txt 2>&1; then echo finished; else echo "failed; the reason is in the encrypted file"; exit 1; fi
+      - name: lock
+        if: always()
+        env: { H40_KEY: "${{ secrets.H40_KEY }}" }
+        run: python -m h40.vault lock part.bin work/out work/results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "part-${{ matrix.shard }}", path: part.bin, retention-days: 5, if-no-files-found: ignore }
+  report:
+    needs: play
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - uses: actions/download-artifact@v4
+        with: { path: parts, pattern: "part-*" }
+      - run: pip install -q lupa==2.8 numpy==2.5.4
+      - name: unlock
+        env: { H40_KEY: "${{ secrets.H40_KEY }}", SPEC: "${{ inputs.spec }}" }
+        run: python -m h40.vault unlock && python -m h40.vault open parts
+      - name: report
+        run: |
+          mkdir -p work/out
+          if python -m h40.cloud report spec.json parts > work/out/report.txt 2>&1; then echo finished; else echo "failed; the reason is in the encrypted file"; exit 1; fi
+      - name: lock
+        if: always()
+        env: { H40_KEY: "${{ secrets.H40_KEY }}" }
+        run: python -m h40.vault lock report.bin work/out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: report, path: report.bin, retention-days: 5, if-no-files-found: ignore }
