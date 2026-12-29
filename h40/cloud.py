@@ -6,14 +6,14 @@
    python -m h40.cloud wait <run> [seconds]                  waits for it and prints its report
    python -m h40.cloud fetch <run>                           gets every part, prints the folder
    spec: {"n": missions per configuration, "configs": [{...}], "report": true, "maxt": seconds, "diag": "ta.py", "jobs": [..], "cfg": {..}} or {"tests": true}"""
-import glob, json, os, subprocess, sys, time
+import glob, json, os, re, subprocess, sys, time
 from . import paths
 def work(mode):
     from . import batch, calib
     spec = json.loads(open(sys.argv[2], encoding='utf-8').read())
     if mode == 'run' and spec.get('tests'):
-        if sys.argv[3] == '0': sys.exit(subprocess.run([sys.executable, '-E', 'tests/test_fight.py']).returncode)
-        return
+        names = re.findall(r'^def t_(\w+)', open('tests/test_fight.py', encoding='utf-8').read(), re.M)[int(sys.argv[3])::int(sys.argv[4])]
+        sys.exit(subprocess.run([sys.executable, '-E', 'tests/test_fight.py', *names]).returncode if names else 0)
     if mode == 'run':
         i, n = int(sys.argv[3]), int(sys.argv[4]); os.makedirs(paths.RESULTS, exist_ok=True); out = []; t = time.time(); todo = []
         if spec.get('diag'):

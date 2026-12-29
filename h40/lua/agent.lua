@@ -20,7 +20,8 @@ A.SKILL = {
 	avoid_light = { .93, .60, "p" }, avoid_heavy = { .965, .65, "p" }, avoid_grab = { .965, .6, "p" }, avoid_shot = { .88, .55, "p" }, avoid_blast = { .97, .6, "p" }, avoid_sniper = { .96, .6, "p" },
 	idle = { .35, -.30, "x" },                               -- seconds lost between one attack sequence and the next
 	sloppy = { .30, -.40, "x" },                             -- share of time spent on a worse attack than the best known one
-	priority = { .70, .60, "p" },                            -- picks the dangerous target over the nearest one
+	priority = { .70, .60, "p" },                            -- picks the most pressing target over the nearest one
+	reach = { 11, .22, "x" },                                -- metres over which attention fades: what is close comes first
 	ability_delay = { 2.5, -.35, "x" }, ability_sense = { .7, .5, "p" }, blitz_every = { 11, -.25, "x" }, give_ground = { .6, .7, "p" }, push = { .6, .6, "p" }, position = { .62, .5, "p" } --[[ finds a wall or doorway to fight from ]], footwork = { .78, .55, "p" } --[[ share of full walking speed kept up while fighting ]], cover = { .55, .5, "p" }, look = { .55, .4, "p" },
 }
 A.COORD = {
@@ -39,6 +40,7 @@ function A.setup(u, build)
 	u.z, u.zc = build.skill or 0, W.spec.coordination or 0
 	u.sk, u.co = resolve(A.SKILL, u.z, build.skill_values), resolve(A.COORD, u.zc, W.spec.coord_values)
 	u.skill = u.sk
+	u.old_targets = W.spec.cfg.old_targets
 	u.policy = build.policy
 	u.err_ground_x, u.err_ground_y = 0, 0
 	u.gunner_d, u.crowd = 1e9, 0
@@ -165,6 +167,14 @@ local DANGER = { renegade_netgunner = 10, chaos_hound = 9, chaos_armored_hound =
 	renegade_gunner = 6.5, cultist_gunner = 6.5, chaos_ogryn_gunner = 6.5, renegade_plasma_gunner = 7, renegade_radio_operator = 6, renegade_shocktrooper = 5.5, cultist_shocktrooper = 5.5, renegade_berzerker = 5, cultist_berzerker = 5, renegade_executor = 4.5, chaos_ogryn_executor = 4.5, chaos_ogryn_bulwark = 2.5, chaos_ogryn_houndmaster = 4.5, renegade_assault = 3, cultist_assault = 3, renegade_rifleman = 2.6 }
 local function danger(e) return DANGER[e.breed.name] or (e.breed.tags.monster or e.kind == "captain") and 5.6 or 1 end
 A.danger = danger
+-- up close people go for these before anything else: before the horde round them, and before far away specials and elites
+local FOCUS = { renegade_berzerker = 1, cultist_berzerker = 1, renegade_executor = 1, chaos_ogryn_executor = 1, renegade_netgunner = 1, cultist_mutant = 1, cultist_mutant_mutator = 1, chaos_poxwalker_bomber = 1 }
+local function focus(e, d) return FOCUS[e.breed.name] and max(0, min(1, (14 - d) / 7)) or 0 end      -- in full within 7 m, gone at 14
+local function pull(u, e, d)                                 -- how much an enemy asks to be dealt with now
+	local w = danger(e)
+	if u.old_targets then return w * w / (1 + d / 22) end
+	return w * w * exp(-d / (u.sk.reach * (u.role == "ranged" and 1.5 or 1))) * (1 + 2 * focus(e, d))
+end
 local function look(u, t)                                     -- one pass over the enemies: who is close, who is worth shooting
 	local px, py = u.pos.x, u.pos.y
 	local near, n = u.near, 0
@@ -199,7 +209,7 @@ local function look(u, t)                                     -- one pass over t
 					local w = danger(e)
 					if d < 14 then pack = pack + 1 if e.breed.tags.elite then elites = elites + 1 end end
 					-- worth of shooting it: danger, nearness, how hurt it is, whether friends are on it
-					local s = w * w / (1 + d / 22)
+					local s = pull(u, e, d)
 					if e.tagged and t - e.tagged < 8 and u.co.focus > 0.5 then s = s * 1.5 end
 					if e.holding or e.state == "leap" then s = s * 3 end
 					if e.breed.tags.monster or e.kind == "captain" then s = s * (d < 16 and 1.25 or 0.7) end      -- a boss on top of the group is everybody's target
@@ -209,7 +219,7 @@ local function look(u, t)                                     -- one pass over t
 				elseif seen and d < 27 then
 					local w = danger(e)
 					asleep = asleep + 1
-					local s = w * w / (1 + d / 22)
+					local s = pull(u, e, d)
 					if s > sbs then sb, sbs = e, s end
 				end
 			end
@@ -287,7 +297,7 @@ local function melee_target(u)                                -- faces where the
 		local e = u.near[i]
 		local d = e.d_tmp
 		if d < 4.2 and HEALTH_ALIVE[e] and e.kind ~= "bomber" then
-			local s = 1 + (danger(e) - 1) * 0.6 * u.sk.priority + (e.attack and e.attack.target == u and 0.6 or 0) + (d < 2.6 and 1.5 or 0) - (e.staggered_until and 0.2 or 0)
+			local s = 1 + (danger(e) - 1) * 0.6 * u.sk.priority + (u.old_targets and 0 or 2.5 * u.sk.priority * focus(e, d)) + (e.attack and e.attack.target == u and 0.6 or 0) + (d < 2.6 and 1.5 or 0) - (e.staggered_until and 0.2 or 0)
 			local ex, ey = e.pos.x - u.pos.x, e.pos.y - u.pos.y
 			for j = 1, u.nnear do local o = u.near[j] if o ~= e and o.d_tmp < 3 then local dot = (ex * (o.pos.x - u.pos.x) + ey * (o.pos.y - u.pos.y)) / max(0.3, d * o.d_tmp) if dot > 0.6 then s = s + 0.35 end end end
 			if e == u.target then s = s + 0.6 end
@@ -296,6 +306,7 @@ local function melee_target(u)                                -- faces where the
 	end
 	return best
 end
+A.look, A.melee_target = look, melee_target
 -- weapons that need no ammunition or cooling can be used freely; the rest is saved as it runs low
 local function decide(u, t)
 	local sk = u.sk
@@ -314,7 +325,8 @@ local function decide(u, t)
 	if not u.nearest and u.best and (clip < 0.4 or hot > 0.6) then u.best = nil end      -- not with an empty gun
 	local tgt = u.best
 	if tgt and random() > sk.priority then tgt = u.nearest end
-	local urgent = tgt and (danger(tgt) >= 5 and u.nearest_d > 2.4 and u.close <= 2 or tgt.kind == "bomber" and u.close <= 1)
+	local far = tgt and not u.old_targets and E.dist(u, tgt) > 14 and (u.close >= 1 or u.nearest_d < 5)      -- with somebody at one's throat, what is far away waits
+	local urgent = tgt and not far and (danger(tgt) >= 5 and u.nearest_d > 2.4 and u.close <= 2 or tgt.kind == "bomber" and u.close <= 1)
 	if locked and not (urgent and u.close <= 1) then
 		local m = mix_near(u)
 		local row, v = best_row(u, "melee", m, true)

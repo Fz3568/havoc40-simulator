@@ -57,6 +57,15 @@ def t_missions():
         r = sim.run(rt, j['team'], j['order'], j['seed'], maxt=240.); P = r['players']; hp = [rt.globals().W.players[i].health for i in range(1, 5)]
         ok = r['time'] > 30 and all(p['damage'] >= 0 and p['damage'] == p['damage'] and p['kills'] >= 0 for p in P) and all(0 <= h.current_health(h) <= h.max_health(h) + 1e-6 for h in hp) and 0 <= r['x'] <= r['length'] + 1
         check('mission %d' % k, ok, '%s after %.0f s, %d kills' % (r['result'], r['time'], sum(p['kills'] for p in P)))
+def t_targets():
+    """what is close comes first; up close ragers, maulers, crushers, trappers, mutants and bursters before the horde and before far away specials"""
+    rt, g = arena(); rt.execute(STEP); rt.execute('''function PICK(...) for i = #W.enemies, 1, -1 do W.kill(W.enemies[i]) end W.sweep() local u = W.players[1] local L = {} for i, f in ipairs({ ... }) do local e = FOE(f[1], f[2], f[3]) e.bb.perception.aggro_state = "aggroed" L[i] = e end
+      A.look(u, W.t) local m = A.melee_target(u) local best = u.best return best and best.breed.name or "none", m and m.breed.name or "none" end''')
+    P = lambda s: rt.eval('function() return PICK(%s) end' % s)()
+    a = P('{ "renegade_sniper", 32, 0 }, { "chaos_ogryn_executor", 5, 1 }'); check('a crusher at 5 m before a sniper at 32 m', a[0] == 'chaos_ogryn_executor', str(a))
+    a = P('{ "renegade_gunner", 25, 0 }, { "renegade_berzerker", 6, 1 }'); check('a rager at 6 m before a gunner at 25 m', a[0] == 'renegade_berzerker', str(a))
+    a = P('{ "renegade_sniper", 32, 0 }'); check('a lone sniper is still a target', a[0] == 'renegade_sniper', str(a))
+    a = P('{ "renegade_executor", 3.2, 0 }, { "chaos_newly_infected", 1.6, 0.8 }, { "chaos_newly_infected", 1.7, -0.8 }, { "chaos_newly_infected", 1.8, 1.2 }, { "chaos_newly_infected", 2, -1.3 }'); check('a mauler among groaners is struck first', a[1] == 'renegade_executor', str(a))
 def t_pairs():
     """both builds of a comparison play the same missions with the same team-mates"""
     b = calib.jobs(1, 1)[0]['team'][0]; J = compare.jobs([b, dict(b, name='other')], 6, seed=3); A, B = J[::2], J[1::2]
