@@ -12,7 +12,8 @@ if sys.argv[1] == 'sum':
     sys.exit()
 from h40 import sim, calib
 LUA = '''M.probe_every=2 FD={} local function c(k,v) FD[k]=(FD[k] or 0)+(v or 1) end PH="walking"
-local o=W.kill W.kill=function(u,by) if u.minion and HEALTH_ALIVE[u]~=nil or u.minion and not u.con then if not u.con then u.con=true if not u.bypassed then local b=u.breed.tags c("killed") c("kill "..tostring(u.source)) c("kind "..((b.monster or u.kind=="captain") and "boss" or b.special and "special" or b.elite and "elite" or "lesser")) c("during "..PH) end end end return o(u,by) end
+local o=M.attack_result
+M.attack_result=function(a,p,target,...) local was=target and target.credited local r=o(a,p,target,...) if target and target.credited and not was then local b=target.breed.tags c("killed") c("kill "..tostring(target.source or "hordes, events, specials")) c("kind "..((b.monster or target.kind=="captain") and "boss" or b.special and "special" or b.elite and "elite" or "lesser")) c("during "..PH) end return r end
 function TAP(t,x,threat,near) PH=W.arena and "objective" or threat<5 and "walking" or threat<28 and "light fight" or threat<60 and "fight" or "heavy fight" c("phase "..PH,0.1/60) end'''
 cfg = json.loads(sys.argv[3]); J = calib.jobs(60, 1, skill=1., coordination=1.); rt = None
 for k in [int(x) for x in sys.argv[1].split(',')]:

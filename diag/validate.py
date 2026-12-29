@@ -7,7 +7,7 @@ R = [r for f in glob.glob(sys.argv[1] + '/**/part_*.json', recursive=True) for r
 def corr(x, y, w=None):
     w = w or [1] * len(x); W = sum(w); a = sum(i * k for i, k in zip(x, w)) / W; b = sum(i * k for i, k in zip(y, w)) / W; sx = math.sqrt(sum(k * (i - a) ** 2 for i, k in zip(x, w)) / W); sy = math.sqrt(sum(k * (i - b) ** 2 for i, k in zip(y, w)) / W)
     return sum(k * (i - a) * (j - b) for i, j, k in zip(x, y, w)) / W / (sx * sy) if sx and sy else float('nan')
-PAIR = (('damage', 'total_damage'), ('melee_damage', 'melee_damage'), ('ranged_damage', 'ranged_damage'), ('kills', 'total_kills'), ('elites', 'elite_kills'), ('specials', 'special_kills'), ('damage_taken', 'damage_taken'))
+PAIR = (('damage', 'all_damage'), ('melee_damage', 'melee_damage'), ('ranged_damage', 'ranged_damage'), ('kills', 'total_kills'), ('elites', 'elite_kills'), ('specials', 'special_kills'), ('damage_taken', 'damage_taken'))
 S = [(c, p, r['time'] / 60) for r in R if r['time'] > 120 for p, c in zip(r['players'], ms[r['tag']['match']]['players'])]; T = [(p, mi) for m, p, mi in targets.rows()]
 print('%d missions, %d won; %d simulated players, %d real ones' % (len(R), sum(r['result'] == 'won' for r in R), len(S), len(T)))
 for name, key in (('class', lambda c: c['class']), ('class + melee weapon', lambda c: (c['class'], c['melee'])), ('class + ranged weapon', lambda c: (c['class'], c['ranged']))):

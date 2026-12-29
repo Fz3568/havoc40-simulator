@@ -203,21 +203,10 @@ local function setup(e)
 end
 -- The game scatters sleeping packs over three rings: on the main path, and up to 50 and 75 metres of walking away from it. A group
 -- passes most of the outer ones by without ever meeting them (cfg.bypass: share of the packs of ring two and three left alone).
-do
-	local RoamerPacing = require("scripts/managers/pacing/roamer_pacing/roamer_pacing")
-	local spawn = RoamerPacing._spawn_roamer
-	RoamerPacing._spawn_roamer = function (self, ...)
-		local old = W.source
-		W.source = "roamer"
-		local u = spawn(self, ...)
-		W.source = old
-		return u
-	end
-end
 local function left_alone(e)
 	local b = W.cfg.bypass
 	local y = abs(e.pos.y)
-	if not b or e.source ~= "roamer" or y < 6.5 then return false end
+	if not b or e.source ~= "roamer_pacing" or y < 6.5 then return false end
 	local p = b[y < 10.5 and 1 or 2]
 	local h = math.sin(floor(e.pos.x / 7) * 12.9898 + (e.pos.y > 0 and 78.233 or 37.719) + (W.spec.seed or 0) % 1000 * 0.7312) * 43758.5453      -- the same for a whole pack
 	return h - floor(h) < p

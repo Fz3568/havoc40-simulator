@@ -6,7 +6,7 @@ def parts(T):
     """T: teams as lists of values -> (sd inside a team, sd of team averages with the inside part taken out)"""
     T = [t for t in T if len(t) >= 3]; w = [sum((x - sum(t) / len(t)) ** 2 for x in t) / (len(t) - 1) for t in T]; m = [sum(t) / len(t) for t in T]; M = sum(m) / len(m); inside = sum(w) / len(w)
     between = sum((x - M) ** 2 for x in m) / (len(m) - 1) - inside * sum(1 / len(t) for t in T) / len(T); return math.sqrt(inside), math.sqrt(max(0, between)), len(T)
-num = lambda x: isinstance(x, (int, float)); K = (('health lost', 'damage_taken', 'damage_taken', 2), ('kills', 'kills', 'total_kills', 1), ('damage', 'damage', 'total_damage', 500), ('elites', 'elites', 'elite_kills', .3), ('downs', 'downed', 'downed', .03))
+num = lambda x: isinstance(x, (int, float)); K = (('health lost', 'damage_taken', 'damage_taken', 2), ('kills', 'kills', 'total_kills', 1), ('damage', 'damage', 'all_damage', 500), ('elites', 'elites', 'elite_kills', .3), ('downs', 'downed', 'downed', .03))
 R = [r for f in glob.glob(sys.argv[1] + '/**/part_*.json', recursive=True) for r in json.load(open(f)) if 'error' not in r and r['time'] > 300]
 for name, a, b, eps in K:
     real = parts([[math.log(p[b] / m['duration_s'] * 60 + eps) for p in m['players'] if num(p.get(b))] for m in community.havoc40(300)]); line = '%-12s real: inside %.2f between %.2f (%d teams)' % (name, *real)

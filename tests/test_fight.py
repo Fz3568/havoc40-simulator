@@ -121,6 +121,14 @@ def t_every1(): every(0)
 def t_every2(): every(1)
 def t_every3(): every(2)
 def t_every4(): every(3)
+def t_bypass():
+    """the rule for packs a group walks past looked for the wrong label, so every pack on the map was fought"""
+    j = calib.jobs(4, 11)[1]; r = sim.run(sim.new(), j['team'], j['order'], j['seed'], maxt=240.); check('some packs off the path are left alone', r['skipped'] > 20, '%d enemies' % r['skipped'])
+def t_rhythm():
+    """players swung without a pause, twice as often as real ones"""
+    rt, g = arena(); rt.execute(STEP); r = rt.eval('''function() local u = W.players[1] u.health:set_unkillable(true) for i = 1, 6 do FOE("chaos_armored_infected", 1.6, i - 3) end local s, rest = 0, 0
+      for i = 1, 600 do if u.rest_until and W.t < u.rest_until then rest = rest + 1 end for j = 1, #W.enemies do W.enemies[j].health._damage = 0 end STEP(0.05, true) end return u.stat.swings, rest / 600 end''')()
+    check('melee comes in bursts', r[0] > 10 and 0.2 < r[1] < 0.85, 'swings %d, resting %.0f%% of 30 s' % (r[0], 100 * r[1]))
 def t_ritualist():
     """ritualists asked for the list of ritual shields and got nothing, which ended the mission"""
     rt, g = arena(); rt.execute(STEP); r = rt.eval('function() local e = FOE("cultist_ritualist", 12) e.bb.perception.aggro_state = "aggroed" STEP(4) return e.pos ~= nil end')()

@@ -19,6 +19,7 @@ A.SKILL = {
 	react = { .30, -.16, "x" },                              -- seconds from an attack starting to answering it
 	avoid_light = { .93, .60, "p" }, avoid_heavy = { .965, .65, "p" }, avoid_grab = { .965, .6, "p" }, avoid_shot = { .88, .55, "p" }, avoid_blast = { .97, .6, "p" }, avoid_sniper = { .96, .6, "p" },
 	idle = { .35, -.30, "x" },                               -- seconds lost between one attack sequence and the next
+	burst = { 4.5, .15, "x" }, rest = { 2.6, -.25, "x" },    -- swings in a row, then seconds of dodging, backing off and looking round before the next: real melee comes in bursts
 	sloppy = { .30, -.40, "x" },                             -- share of time spent on a worse attack than the best known one
 	priority = { .70, .60, "p" },                            -- picks the most pressing target over the nearest one
 	reach = { 11, .22, "x" },                                -- metres over which attention fades: what is close comes first
@@ -120,6 +121,8 @@ function A.ready(u, plan)
 end
 function A.fire(u, plan, t)
 	u.casting = { plan = plan, step = 0, at = t, rep = 1, started = t }
+	-- the Chordclaw held strikes one target; tapped it sweeps (Axial Slash) or stabs, which is what a crowd calls for
+	if plan.name == "cryptic_transonic_claw" and u.close >= 3 and u.talent:has_special_rule("cryptic_chordclaw_do_horizontal_swipe") and not (u.elites >= 1 and u.target and u.target.breed and u.target.breed.tags.elite and E.dist(u, u.target) < 3.5) then u.casting.steps = { { "instant_ability_use", 1.1 } } end
 	u.input.q.weapon_action = nil
 end
 local function cast(u, t)
@@ -140,11 +143,11 @@ local function cast(u, t)
 	if c.step == 0 then
 		u.main_slot = (u.slot == "slot_primary" or u.slot == "slot_secondary") and u.slot or u.main_slot
 		P.wield(u, p.slot, t)
-		c.step, c.at = 1, t + 0.3
+		c.step, c.at = 1, t + (c.steps and 0.05 or 0.3)
 		return
 	end
 	if u.slot ~= p.slot then u.casting = nil u.input.q.weapon_action = nil return end      -- it was used and has been put away
-	local s = p.steps[c.step]
+	local s = (c.steps or p.steps)[c.step]
 	if s then
 		if c.pressed then
 			if u.input.q.weapon_action == nil or t - c.pressed_at > 0.8 then u.input.q.weapon_action = nil c.pressed = nil c.step = c.step + 1 c.at = t + s[2] end
@@ -492,7 +495,7 @@ local function press_attack(u, t)
 		if t - (u.pressed_at or 0) > 1.7 then q.weapon_action = nil u.seq_i, u.pre_i = 1, 1 end
 		return
 	end
-	if t < u.next_attack then return end
+	if t < u.next_attack or melee and t < (u.rest_until or 0) and not u.rescue_target then return end
 	local tok
 	if u.pre_i <= #row.prefix then tok = row.prefix[u.pre_i] else tok = row.loop[u.seq_i] end
 	if tok:sub(1, 1) == "~" and not B.waited(u, tok, t - (u.pressed_at or t)) then return end
@@ -503,6 +506,10 @@ local function press_attack(u, t)
 	end
 	if tok:sub(1, 1) ~= "~" then u.input:press("weapon_action", tok, tok) end
 	u.pressed_at = t
+	if melee and (tok:find("light_attack") or tok:find("heavy_attack")) then
+		u.burst = (u.burst or u.sk.burst * (0.4 - log(max(0.05, random())) * 0.6)) - 1
+		if u.burst <= 0 then u.burst, u.rest_until = nil, t + 0.6 - log(max(0.03, random())) * u.sk.rest u.seq_i, u.pre_i = 1, 1 end
+	end
 	if tok:find("attack") then u.stat.swings = u.stat.swings + 1 end
 end
 

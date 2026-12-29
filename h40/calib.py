@@ -19,7 +19,7 @@ def jobs(n, seed=1, skill=None, coordination=0., **kw):
         out.append(dict(team=team, order=havoc.order(mis, r.choice(havoc.FACTIONS), r.choice(O)), seed=1000 + i, tag=dict(match=m['n'], result=m['result'], mission=mis, skill=[b['skill'] for b in team]), coordination=r.gauss(coordination['mean'], coordination['sd']) if isinstance(coordination, dict) else coordination, **kw))
     return out
 KEYS = ('damage', 'on_elites', 'on_specials', 'on_lesser', 'on_monsters', 'melee_damage', 'ranged_damage', 'other_damage', 'kills', 'elites', 'specials', 'lesser', 'damage_taken', 'downed', 'deaths', 'disabled', 'abilities', 'blitzes', 'dodges', 'hits_taken')
-REAL = {'damage': 'total_damage', 'on_elites': 'elite_damage', 'on_specials': 'special_damage', 'on_lesser': 'lesser_damage', 'on_monsters': 'boss_damage', 'melee_damage': 'melee_damage', 'ranged_damage': 'ranged_damage', 'kills': 'total_kills', 'elites': 'elite_kills', 'specials': 'special_kills', 'lesser': 'lesser_kills', 'damage_taken': 'damage_taken', 'downed': 'downed', 'deaths': 'deaths', 'abilities': 'ability_uses'}
+REAL = {'damage': 'all_damage', 'on_elites': 'elite_damage', 'on_specials': 'special_damage', 'on_lesser': 'lesser_damage', 'on_monsters': 'boss_damage', 'melee_damage': 'melee_damage', 'ranged_damage': 'ranged_damage', 'kills': 'total_kills', 'elites': 'elite_kills', 'specials': 'special_kills', 'lesser': 'lesser_kills', 'damage_taken': 'damage_taken', 'downed': 'downed', 'deaths': 'deaths', 'abilities': 'ability_uses'}
 def real_rows():
     for m in community.havoc40(300):
         for p in m['players']:
@@ -50,14 +50,14 @@ def report(R):
         mine = [(p, r['time'] / 60) for r in ok for p in r['players'] if p['cls'] == c and r['time'] > 60]; theirs = [(p, mi) for _, p, mi in RR if p['class'] == c]
         if not mine: continue
         m1 = lambda k: q([p.get(k, 0) / mi for p, mi in mine], .5); m2 = lambda k: q([p[k] / mi for p, mi in theirs if isinstance(p.get(k), (int, float))], .5)
-        print('  %-9s n %3d ' % (c, len(mine)) + ' '.join('%s %.3g/%.3g' % (n, m1(a), m2(b)) for n, a, b in (('dmg', 'damage', 'total_damage'), ('melee', 'melee_damage', 'melee_damage'), ('ranged', 'ranged_damage', 'ranged_damage'), ('lesser', 'lesser', 'lesser_kills'), ('elites', 'elites', 'elite_kills'), ('specials', 'specials', 'special_kills'), ('abil', 'abilities', 'ability_uses'), ('hurt', 'damage_taken', 'damage_taken'))) + '  real dot %.3g' % m2('dot_damage'))
+        print('  %-9s n %3d ' % (c, len(mine)) + ' '.join('%s %.3g/%.3g' % (n, m1(a), m2(b)) for n, a, b in (('dmg', 'damage', 'all_damage'), ('melee', 'melee_damage', 'melee_damage'), ('ranged', 'ranged_damage', 'ranged_damage'), ('lesser', 'lesser', 'lesser_kills'), ('elites', 'elites', 'elite_kills'), ('specials', 'specials', 'special_kills'), ('abil', 'abilities', 'ability_uses'), ('hurt', 'damage_taken', 'damage_taken'))) + '  real dot %.3g' % m2('dot_damage'))
     from .playdata import OF
     print('whom the damage goes to, share of each class (sim / real):'); miss = collections.defaultdict(list)
     for c in sorted({p['class'] for _, p, _ in RR}):
-        mine = [p for r in ok for p in r['players'] if p['cls'] == c and r['time'] > 60 and p['damage'] > 0]; theirs = [p for _, p, _ in RR if p['class'] == c and p.get('total_damage')]; out = []
+        mine = [p for r in ok for p in r['players'] if p['cls'] == c and r['time'] > 60 and p['damage'] > 0]; theirs = [p for _, p, _ in RR if p['class'] == c and p.get('all_damage')]; out = []
         if len(mine) < 4: continue
         for n, a, b in (('elites', 'on_elites', 'elite_damage'), ('specials', 'on_specials', 'special_damage'), ('lesser', 'on_lesser', 'lesser_damage'), ('bosses', 'on_monsters', 'boss_damage')):
-            x = 100 * q([p.get(a, 0) / p['damage'] for p in mine], .5); y = 100 * q([p[b] / p['total_damage'] for p in theirs if isinstance(p.get(b), (int, float))], .5); miss[n].append(abs(x - y)); out.append('%s %.0f/%.0f%%' % (n, x, y))
+            x = 100 * q([p.get(a, 0) / p['damage'] for p in mine], .5); y = 100 * q([p[b] / p['all_damage'] for p in theirs if isinstance(p.get(b), (int, float))], .5); miss[n].append(abs(x - y)); out.append('%s %.0f/%.0f%%' % (n, x, y))
         print('  %-9s n %3d  ' % (c, len(mine)) + '  '.join(out))
     print('  average miss in points: ' + ', '.join('%s %.1f' % (k, sum(v) / len(v)) for k, v in miss.items()))
     REALK = json.load(open(paths.DATA + '/real_kills.json'))      # team kills a minute per enemy type, from logged rank-40 runs

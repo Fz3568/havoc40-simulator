@@ -24,5 +24,5 @@ def run(rt, team, order, seed, coordination=0., cfg=None, maxt=3600., probe=None
     r = runtime.py(g.W.result); r['players'] = []
     for i in range(1, len(team) + 1):
         u = g.W.players[i]; s = runtime.py(u.stat); s['cls'] = team[i - 1]['archetype']; s['ammo'] = g.A.ammo_left(u)[0]; s['down_log'] = runtime.py(u.down_log); s['taken_by'] = runtime.py(u.taken_by); r['players'].append(s)
-    r['spawned'] = runtime.py(g.W.spawned); sk = runtime.py(g.W.skipped); r['spawned'] = {k: v - (sk.get(k, 0) if isinstance(sk, dict) else 0) for k, v in r['spawned'].items()} if isinstance(r['spawned'], dict) else {}; r['killed'] = runtime.py(g.W.killed); r['events'] = runtime.py(g.E.stats); r['disables'] = runtime.py(g.PL.log_disable); r['coverage'] = runtime.py(g.COVERAGE); r['wall'] = time.time() - t0
+    r['spawned'] = runtime.py(g.W.spawned); sk = runtime.py(g.W.skipped); r['skipped'] = sum(sk.values()) if isinstance(sk, dict) else 0; r['spawned'] = {k: v - (sk.get(k, 0) if isinstance(sk, dict) else 0) for k, v in r['spawned'].items()} if isinstance(r['spawned'], dict) else {}; r['killed'] = runtime.py(g.W.killed); r['events'] = runtime.py(g.E.stats); r['disables'] = runtime.py(g.PL.log_disable); r['coverage'] = runtime.py(g.COVERAGE); r['wall'] = time.time() - t0
     return r

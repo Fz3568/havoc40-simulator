@@ -12,4 +12,4 @@ for m, p, mi in targets.rows():
     if p['class'] == cls: R[p[by]].append((p, mi))
 for k in sorted(R, key=lambda k: -len(R[k])):
     g = lambda rows, key: q([(x[0].get(key) or 0) / x[1] for x in rows]); a, b = S.get(k, []), R[k]
-    print('%-34s sim n %2d real n %3d | dmg %5.0f / %5.0f | melee %5.0f / %5.0f | ranged %5.0f / %5.0f | other %5.0f / dot %5.0f | lesser %4.1f / %4.1f | elites %3.1f / %3.1f' % (k, len(a), len(b), g(a, 'damage'), g(b, 'total_damage'), g(a, 'melee_damage'), g(b, 'melee_damage'), g(a, 'ranged_damage'), g(b, 'ranged_damage'), g(a, 'other_damage'), g(b, 'dot_damage'), g(a, 'lesser'), g(b, 'lesser_kills'), g(a, 'elites'), g(b, 'elite_kills')))
+    print('%-34s sim n %2d real n %3d | dmg %5.0f / %5.0f | melee %5.0f / %5.0f | ranged %5.0f / %5.0f | other %5.0f / dot %5.0f | lesser %4.1f / %4.1f | elites %3.1f / %3.1f' % (k, len(a), len(b), g(a, 'damage'), g(b, 'all_damage'), g(a, 'melee_damage'), g(b, 'melee_damage'), g(a, 'ranged_damage'), g(b, 'ranged_damage'), g(a, 'other_damage'), g(b, 'dot_damage'), g(a, 'lesser'), g(b, 'lesser_kills'), g(a, 'elites'), g(b, 'elite_kills')))
