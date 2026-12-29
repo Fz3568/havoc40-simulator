@@ -3,6 +3,7 @@
    python -m h40.cloud report <spec.json> <folder>           reads all parts and prints one line (or a full report) per configuration
  on your own computer (inputs and results travel encrypted, see vault.py):
    python -m h40.cloud start '<spec>' <shards>               starts a run with the code that is on GitHub, prints its number
+                                                             (@file.json reads a long spec from a file)
    python -m h40.cloud wait <run> [seconds]                  waits for it and prints its report
    python -m h40.cloud fetch <run>                           gets every part, prints the folder
    spec: {"n": missions per configuration, "configs": [{...}], "report": true, "maxt": seconds, "diag": "ta.py", "jobs": [..], "cfg": {..}} or {"tests": true}"""
@@ -77,7 +78,7 @@ def dispatch(spec, shards=8, seconds=1800):
 def main():
     sys.stdout.reconfigure(encoding='utf-8'); a = sys.argv[1:]
     if a[0] in ('run', 'report'): work(a[0])
-    elif a[0] == 'start': print(start(json.loads(a[1]), int(a[2]) if len(a) > 2 else 8))
+    elif a[0] == 'start': print(start(json.loads(open(a[1][1:], encoding='utf-8').read() if a[1][0] == '@' else a[1]), int(a[2]) if len(a) > 2 else 8))
     elif a[0] == 'wait': print(wait(a[1], float(a[2]) if len(a) > 2 else 1800))
     elif a[0] == 'fetch': print(fetch(a[1]))
     else: raise SystemExit(__doc__)
