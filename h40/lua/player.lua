@@ -278,7 +278,7 @@ function W.add_players(spec)
 	W.systems.broadphase_system = { broadphase = Broadphase }
 	W.systems.gadget_system = inert("gadget_system")
 	Managers.state.player_unit_spawn = { relinquish_unit_ownership = NOP, assign_unit_ownership = NOP, owner = function (_, u) return u and u.player end, is_player_unit = function (_, u) return u and u.player ~= nil end, alive_players = function () return W.player_objs end }
-	Managers.player = { players = function () return W.player_objs end, human_players = function () return W.player_objs end, player_by_unit = function (_, u) return u and u.player end, local_player = function () return nil end, player_from_unique_id = function (_, i) return W.player_objs[i] end }
+	Managers.player = { players = function () return W.player_objs end, human_players = function () return W.player_objs end, player_by_unit = function (_, u) return u and u.player end, local_player = function () return nil end, player = function (_, peer) for _, p in pairs(W.player_objs) do if p.peer_id and p:peer_id() == peer then return p end end end, player_from_unique_id = function (_, i) return W.player_objs[i] end }
 	Managers.state.game_mode.talents_disabled = function () return false end
 	Managers.state.attack_report = inert("attack_report")
 	Managers.state.player_overlap_manager = inert("player_overlap")

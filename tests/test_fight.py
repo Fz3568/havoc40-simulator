@@ -101,6 +101,26 @@ def t_rescue():
     rt, g = arena(); rt.execute(STEP); r = rt.eval('''function() local u = W.players[1] for i = 2, #W.players do W.players[i].gone = true end STEP(0.2) local before = u.health:max_health() local out = {}
       for i = 1, 3 do PL.die(u, W.t) u.hogtied = true PL.rescue(u, W.players[2], W.t) STEP(0.2) out[i] = u.health:max_health() end return before, out[1], out[3], u.health:current_health() end''')()
     check('a rescue leaves the maximum health alone and gives half of it back', r[0] == r[1] == r[2] and abs(r[3] - r[0] / 2) <= 2, str(r))
+def every(part, of=4):
+    """every ability and blitz real players bring is played once: builds with shock mines ended every mission they were in and were silently left out"""
+    from h40 import community, builds
+    P = [p for m in community.havoc40(300) for p in m['players'] if builds.usable(p)]; want = {(k, p['class'], p[k]) for p in P for k in ('ability', 'blitz') if p.get(k)}; team = []
+    has = lambda p: {(k, p['class'], p[k]) for k in ('ability', 'blitz') if p.get(k)}
+    while want:
+        p = max(P, key=lambda p: len(has(p) & want)); want -= has(p); team.append(p)
+    team = team[part::of]; j = calib.jobs(1, 3)[0]; idle = []
+    for i in range(0, len(team), 4):
+        four = (team[i:i + 4] + team[:4])[:4]; b = [builds.from_community(p) for p in four]
+        for x in b: x['skill'] = 1.5
+        names = ', '.join('%s/%s' % (p.get('ability'), p.get('blitz')) for p in four)
+        try: r = sim.run(sim.new(), b, j['order'], j['seed'], maxt=170.)
+        except Exception as e: check('plays through: ' + names, False, ' / '.join(str(e).split('\n')[:3])[:300]); continue
+        check('plays through: ' + names, True); idle += [p['ability'] for p, q in zip(four, r['players']) if p.get('ability') and q['abilities'] == 0]
+    check('every ability goes off at least once', not idle, 'never: %s' % idle)
+def t_every1(): every(0)
+def t_every2(): every(1)
+def t_every3(): every(2)
+def t_every4(): every(3)
 def t_ritualist():
     """ritualists asked for the list of ritual shields and got nothing, which ended the mission"""
     rt, g = arena(); rt.execute(STEP); r = rt.eval('function() local e = FOE("cultist_ritualist", 12) e.bb.perception.aggro_state = "aggroed" STEP(4) return e.pos ~= nil end')()
