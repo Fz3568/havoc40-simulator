@@ -107,6 +107,11 @@ with `all_damage` (added when the data is loaded).
 
 - **It cannot tell real winning teams from losing ones by their builds** (48 to 61% over five batches, 50% is a coin flip). Skill matters more, and the real
   players' skill is unknown. Use it to compare builds in the same seat, not to predict who wins.
+- **The numbers below were taken before three repairs** (the Skitarius' flame and Medicae skulls, the Chordclaw, thrown knives and flash
+  grenades did little or nothing) and have to be measured again. Skitarius since then, player by player over 33 real ones: with the
+  Chordclaw damage x0.97 (90% range 0.86-1.08) and boss damage x0.97, with the Voltaic Emitter damage x1.22 (1.05-1.42) and boss damage
+  x1.52, health lost x0.81 and x0.70. Mark comparisons between the two down accordingly.
+- Corruption resistance looks better than it is: with that talent a simulated Skitarius dies 0.2 times per knockdown, real ones 0.6 (9 runs).
 - Classes miss real damage by 10 to 20% on average, depending on the batch. In the last one: Ogryn +17%, Veteran +12%, Skitarius +11%,
   Arbites +6%, Psyker -5%, Sister -15%, Hive Scum -18%, Zealot -23%. Comparisons inside one class are safer than across classes.
 - Weapons furthest off (`diag/weapfit.py`): **thunder hammer -23 to -47%** (its owners hunt bosses far better than the simulated ones),
