@@ -13,7 +13,7 @@ are encrypted (see "What is encrypted"). A hobby project, not connected to Fatsh
 
 | option | meaning |
 |---|---|
-| build | a JSON file (format in `h40/builds.py`), `mine` (your last logged run), `mine:<run id>`, or `community:<match>:<slot>` |
+| build | a JSON file (format in `h40/builds.py`), `mine` (the last logged run), `mine:<run id>`, or `community:<match>:<slot>` |
 | `-n` | missions per build. 60 separates clear differences; use 150+ for close ones |
 | `--skill`, `--team-skill` | how well you / your team-mates play: 0 = typical rank-40 player, +1 = better than about 84%, -1 = worse than about 84% |
 | `--coordination` | how well the four work together, same scale |
@@ -36,7 +36,7 @@ but not simulated.
 | The player at the keyboard | **a model** (`h40/lua/agent.lua`): `SKILL` and `COORD` tables |
 | How often an enemy that could strike really does (`press` in `h40/sim.py`) | **fitted**, see below |
 
-**Whom the players go for** (rules from an experienced Havoc 40 player): whatever is closest comes first. Up close, ragers, maulers,
+**Whom the players go for:** whatever is closest comes first. Up close, ragers, maulers,
 crushers, trappers, mutants and poxbursters come before the horde around them and before far away specials and elites; with somebody at
 one's throat, anything beyond 14 m waits (for builds with a strong gun or staff: with two or more). Those builds also look further, because
 real Psykers and Veterans kill the most specials. Better players look a little further and pick the pressing target more often.
@@ -56,62 +56,62 @@ A second player of a class, or a missing class, is filled by who suits best (`A.
 
 ## How it was fitted, and how well it matches
 
-Real players: 300 rank-40 missions, 1,074 player runs over 5 minutes (community dump). Simulated: 240 missions of real community teams
-with random skill and coordination, 2026-12-29, two batches of 120 (`diag/fit.py`, `diag/validate.py`). Between them only the choice of
-attacks for weapons that run hot and the powering-up of weapons changed; the second batch was drawn fresh.
+Real players: 300 rank-40 missions, 1,074 player runs over 5 minutes (community dump). Simulated: 120 missions of real community teams
+with random skill and coordination, 2026-12-29 (`diag/fit.py`, `diag/validate.py`, `diag/weapfit.py`), drawn after the last change.
 
 Fitted by hand on totals only: how often enemies get a blow in (`press`: trash, elites, bosses, guns, hazards, grabs), walking speeds,
 the share of packs a group walks past (`bypass`), station places, the strength of the two dials (`diag/spread.py`), how long an ability
-lies ready, the rhythm of melee (bursts and breathers, after one player's combat logs) and the typical player's dodge and reaction
-values. **Nothing was fitted per class, weapon or talent.**
+lies ready, the rhythm of melee (bursts and breathers), how far a swing reaches (`D.SWEEP_REACH`) and the
+typical player's dodge and reaction values. **No number was fitted for a class, weapon or talent.** Where a weapon was off, the reason
+was looked for and written as a habit that holds for everybody (staff users keep to their staff, scarce ammunition is saved for bosses
+and elites, flamers are drawn for hordes, a build made for bosses goes for the boss, a power mode that is on is not pressed again).
 
 | per player and minute | sim | real |
 |---|---|---|
-| damage, bosses included (thousand), 10/25/50/75/90% of players | 19 / 25 / 34 / 45 / 57 | 16 / 25 / 35 / 46 / 60 |
-| melee damage, same | 2 / 7 / 13 / 20 / 26 | 0 / 2 / 12 / 20 / 28 |
-| ranged damage, same | 0.5 / 1 / 3 / 12 / 22 | 0.1 / 1 / 4 / 13 / 25 |
-| kills, same | 11 / 15 / 20 / 28 / 37 | 8 / 12 / 19 / 27 / 39 |
-| health lost, same | 6 / 10 / 17 / 27 / 40 | 10 / 15 / 23 / 35 / 52 |
-| caught by mutant / hound / trapper | 0.09 / 0.06 / 0.04 | 0.12 / 0.04 / 0.03 |
-| downs from bullets / elite melee / horde / bosses / fire | 32 / 25 / 10 / 16 / 8% | 36 / 25 / 15 / 13 / 8% |
+| damage, bosses included (thousand), 10/25/50/75/90% of players | 20 / 26 / 33 / 46 / 62 | 16 / 25 / 35 / 46 / 60 |
+| melee damage, same | 2 / 7 / 13 / 19 / 26 | 0 / 2 / 12 / 20 / 28 |
+| ranged damage, same | 0.8 / 2 / 4 / 11 / 22 | 0.1 / 1 / 4 / 13 / 25 |
+| kills, same | 10 / 14 / 19 / 28 / 42 | 8 / 12 / 19 / 27 / 39 |
+| health lost, same | 6 / 11 / 17 / 26 / 38 | 10 / 15 / 23 / 35 / 52 |
+| caught by mutant / hound / trapper | 0.08 / 0.06 / 0.04 | 0.12 / 0.04 / 0.03 |
+| downs from bullets / elite melee / horde / bosses / fire | 35 / 23 / 12 / 13 / 7% | 36 / 25 / 15 / 13 / 8% |
 
 | whole missions | sim | real |
 |---|---|---|
-| enemies killed in a won run | 3,516 | 3,407 |
-| of these trash / elites / specials | 2,557 / 568 / 377 | 2,520 / 555 / 356 |
-| minutes a won run takes | 39 | 33 |
-| minutes until a lost run ends (runs over 5 min) | 11.6 | 13.6 |
-| **runs won (runs over 5 min)** | **39%** | **33%** |
+| enemies killed in a won run | 3,495 | 3,407 |
+| of these trash / elites / specials | 2,578 / 550 / 364 | 2,520 / 555 / 356 |
+| minutes a won run takes | 36 | 33 |
+| minutes until a lost run ends (runs over 5 min) | 14.4 | 13.6 |
+| **runs won (runs over 5 min)** | **32%** | **33%** |
 
 How well differences between groups come out (r = correlation with the real medians, 1 = perfect):
 
-| | 8 classes | 38 class + melee weapon | 30 class + ranged weapon |
+| | 8 classes | 34 class + melee weapon | 29 class + ranged weapon |
 |---|---|---|---|
-| all damage | 0.73 | 0.68 | 0.43 |
-| melee damage | 0.92 | 0.80 | 0.82 |
-| ranged damage | 0.99 | 0.86 | 0.79 |
-| elite kills | 0.88 | 0.80 | 0.63 |
-| special kills | 0.48 | 0.41 | 0.18 |
-| health lost | 0.76 | 0.36 | 0.33 |
-
-The comparison itself was checked on 2026-12-29 (60 missions per build, skill +1): of three Skitarius builds, the one without blessings,
-perks and curios came out clearly worst (15 points less of the mission than the best, a third less damage, more downs), while two real
-builds of the same player were too close to call on progress, survival and wins.
+| all damage | 0.93 | 0.71 | 0.62 |
+| melee damage | 0.94 | 0.83 | 0.77 |
+| ranged damage | 0.98 | 0.82 | 0.88 |
+| kills | 0.95 | 0.72 | 0.70 |
+| elite kills | 0.88 | 0.65 | 0.64 |
+| special kills | 0.41 | 0.30 | 0.26 |
+| health lost | 0.48 | 0.22 | 0.25 |
 
 **Mind the definitions in the uploads:** `total_damage` leaves bosses out, `melee_damage` and `ranged_damage` include them. Always compare
 with `all_damage` (added when the data is loaded).
 
 ## Limits
 
-- **It cannot tell real winning teams from losing ones by their builds** (48%, a coin flip, over 240 missions). Skill matters more, and the
-  real players' skill is unknown. Use it to compare builds in the same seat, not to predict who wins.
-- **Classes differ by about 19% from real damage**: Ogryn +25%, Arbites +24%, Veteran +16%, Skitarius +6%, Sister -12%, Psyker -15%, Hive
-  Scum -23%, Zealot -29%. Comparisons inside one class are safer than across classes.
-- Weapons furthest off (`diag/weapfit.py`): shields of Ogryn and Arbites about +50% (real owners block and taunt more), lightning staff and
-  thunder hammer about -40%, Zealot's flamer -30%.
+- **It cannot tell real winning teams from losing ones by their builds** (about 50%, a coin flip). Skill matters more, and the real
+  players' skill is unknown. Use it to compare builds in the same seat, not to predict who wins.
+- Classes miss real damage by 10% on average: Arbites +17%, Ogryn +12%, Skitarius +11%, Sister -6%, Veteran -8%, Psyker -9%, Zealot -12%,
+  Hive Scum -16%. Comparisons inside one class are safer than across classes.
+- Weapons furthest off (`diag/weapfit.py`): **lightning staff -38%** (cause not found: one cast reaches two enemies by the game's own rules,
+  yet real owners clear hordes with it), Sister's sword and shield -47% (few runs), thunder hammer -23%; Ogryn's rumbler, gauntlet, power
+  maul and slab shield +25 to +32%.
+- **Survival by class and weapon is only roughly right**; do not rank builds by health lost alone.
 - **The coordination dial is an assumption.** Nothing in the data says how good real groups at +2 are. Team roles alone made no
   measurable difference (45 missions: 81% against 83% of the map).
-- All simulated teams kill at the same pace; real ones differ a lot. Won runs take 6 minutes longer than real ones.
+- All simulated teams kill at the same pace; real ones differ a lot.
 - `press` is low (0.2: an enemy with a chance to strike takes one in five). It stands for everything the corridor leaves out: doors, ledges,
   detours, crowding, target changes. Builds that live off specific terrain or positions cannot be judged.
 - Not simulated: barrels and other hazards, stims other than corruption, the Sister's buff-drone pulses, friendly blocking of shots, dashes
@@ -129,13 +129,12 @@ public repositories; keep runs to a sensible size all the same. Push changes fir
     py -3.13 -E -m h40.cloud wait <run>                    # prints its report
     py -3.13 -E -m h40.cloud fetch <run>                   # every part, for diag/
 
-With `--local` everything stays on this computer: one process, and `h40/cool.py` rests between slices and stops at 62 C. That still
-warmed a laptop with a weak fan above 70 C at times.
+With `--local` everything stays on this computer: one process, and `h40/cool.py` rests between slices and stops at 62 C.
 
 ## What is encrypted
 
 `data.bin` holds the folder `data/`: the community runs (they belong to the site below), map paths and item names read from the game, and
-average kills from logged runs. `h40/vault.py` packs and opens it (AES-256). What a run is asked to do and everything it prints or saves
+average kills per enemy type. `h40/vault.py` packs and opens it (AES-256). What a run is asked to do and everything it prints or saves
 are encrypted the same way; the public logs only say "finished" or "failed". The key is the repository secret `H40_KEY` and a file
 outside the repository. The workflow starts by hand only, and only its unlock and lock steps get the key.
 
@@ -159,8 +158,9 @@ rescue taking 35% of the maximum health away every time, packs that could not be
 the person playing - `areas` companions, fields, smoke - `mission` a whole run - `fast` quicker buff sums, same results
 
 `h40/`: `sim` one mission - `batch` many - `calib` against real players - `targets` what real players go through - `compare` builds -
-`cloud` GitHub - `vault` encryption - `builds`, `community`, `playdata` loadouts and logs - `missions`, `havoc` maps and orders - `cool`, `quiet` care for a warm laptop
+`cloud` GitHub - `vault` encryption - `builds`, `community`, `playdata` loadouts and logs - `missions`, `havoc` maps and orders - `cool`, `quiet` temperature and priority of local runs
 
-`diag/pairs.py <folder>`: two configurations of one run, mission by mission, with 90% ranges. `diag/`: one-off questions, run with `h40.cloud start` and `{"diag":"<file>","jobs":[..],"maxt":600,"cfg":{}}`; `full.py` is the overview.
+`diag/fit.py` and `diag/weapfit.py <folder>`: scorecards against real players, overall and by weapon. `diag/mine.py`: logged runs
+against the same builds in the sim. `diag/pairs.py <folder>`: two configurations of one run, mission by mission, with 90% ranges. `diag/`: one-off questions, run with `h40.cloud start` and `{"diag":"<file>","jobs":[..],"maxt":600,"cfg":{}}`; `full.py` is the overview.
 
 Community data: Havoc guide by tadeasf, https://havoc-guide.tadeasfort.dev/stats/ (names dropped on import).
