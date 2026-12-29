@@ -56,6 +56,8 @@ function A.setup(u, build)
 	local eq = u.ability._equipped_abilities
 	u.combat = A.ability_plan(u, "combat_ability", eq.combat_ability)
 	u.blitz = A.ability_plan(u, "grenade_ability", eq.grenade_ability)
+	u.medic = u.blitz and u.blitz.name == "cryptic_servo_skull_order" and u.talent:has_special_rule("cryptic_servo_skull_inject_ally") or false
+	if u.medic and not u.talent:has_special_rule("cryptic_servo_skull_flamethrower") then u.blitz.use = "medic" end
 end
 function A.role(u)
 	local best = { melee = 0, ranged = 0 }
@@ -715,6 +717,18 @@ local function abilities(u, t)
 		else u.want_ability = nil end
 	end
 	local b = u.blitz
+	if u.medic and A.ready(u, b) then                            -- the Medicae skull: seen, thought of, sent
+		local mate = A.fallen(u, 25)
+		if not mate then u.mate_at = nil
+		elseif not u.mate_at then u.mate_at = t + 0.6 + sk.ability_delay * 0.5 * -log(max(0.05, random()))
+		elseif t >= u.mate_at then
+			u.mate_at, u.order_ally = nil, true
+			A.fire(u, b, t)
+			u.stat.blitzes = u.stat.blitzes + 1
+			return
+		end
+	end
+	if b and u.medic and u.ability:remaining_ability_charges("grenade_ability") <= 1 and u.co.help > 0.5 then b = nil end      -- the last one is kept for whoever falls
 	if b and t >= u.blitz_at and A.ready(u, b) and not u.in_cover and not (shot_at and b.steps and random() < sk.ability_sense) then
 		local tg
 		if b.use == "crowd" then if u.pack >= 14 or u.elites >= 4 or trouble > 1.6 then tg = A.cluster(u) end      -- kept for a real crowd: seven of them is an ordinary moment at rank 40

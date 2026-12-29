@@ -71,6 +71,16 @@ require("scripts/extension_systems/weapon/actions/action_place_predicted_unit").
 	if name and Sp[name] then Sp[name](u.pos) else T.missing("placed unit " .. tostring(name)) end
 	return true
 end
+function A.fallen(u, reach)                                   -- a friend who is down or in a net, and nobody at it yet
+	for i = 1, #W.players do
+		local p = W.players[i]
+		if p ~= u and not p.gone and (p.downed or p.disabled == "netted") and E.dist(u, p) < reach then
+			local busy = false
+			for j = 1, #W.players do local q = W.players[j] if q.using and q.using.who == p then busy = true end end
+			if not busy then return p end
+		end
+	end
+end
 -- helping hands: whom a syringe goes to is the nearby friend who needs it most
 function A.needy(u, reach)
 	local best, bs = nil, -1
@@ -194,6 +204,15 @@ end
 -- the servo-skull: single shots on the game's cooldown; ordered, it burns an area or tends an ally
 local function skull(c, dt, t)
 	local o = c.owner
+	if c.saves and t >= c.saves_at then
+		local p = c.saves
+		c.saves = nil
+		if not p.gone and (p.downed or p.disabled == "netted") then
+			if p.downed then PL.get_up(p, t) else PL.release(p, p.disabler, "medicae") end
+			p.buffs:add_internally_controlled_buff("cryptic_servo_skull_medicae_buff", t, "owner_unit", o)
+			o.stat.revives = o.stat.revives + 1
+		end
+	end
 	if c.flame then
 		local f = c.flame
 		if t >= f.ends then c.flame = nil return end
@@ -205,7 +224,11 @@ local function skull(c, dt, t)
 				local e = W.enemies[i]
 				if HEALTH_ALIVE[e] and dist(e.pos, f.pos) < Actions.companion_servo_skull.shoot_flames.max_range * 0.62 and random() < 0.45 then
 					Attack.execute(e, g.damage.impact.damage_profile, "power_level", 500, "attack_type", "ranged", "attacking_unit", c, "damage_type", "burning", "attack_direction", V3(1, 0, 0), "hit_zone_name", "torso", "hit_world_position", e.pos)
-					if HEALTH_ALIVE[e] then e.buffs:add_internally_controlled_buff_with_stacks(g.dot_buff_name, g.stacks, t, "owner_unit", o) end
+					if HEALTH_ALIVE[e] then
+						local n = e.buffs:current_stacks(g.dot_buff_name)
+						if n < g.burn_max_stacks then e.buffs:add_internally_controlled_buff_with_stacks(g.dot_buff_name, g.stacks, t, "owner_unit", o)
+						elseif n == g.burn_max_stacks then e.buffs:refresh_duration_of_stacking_buff(g.dot_buff_name, t) end
+					end
 				end
 			end
 		end
@@ -247,22 +270,27 @@ function T.companions(u)                                     -- called once a pl
 	for i = 1, #list do proc_owner(u, proc.on_player_companion_spawn, nil, list[i]) end
 end
 local Order = require("scripts/utilities/companion/companion_servo_skull_ability")
-Order.start_order_ability = function (_, _, u)
+local function order(_, _, u)
 	local ab = u.ability
 	local cs = ScriptUnit.extension(u, "companion_spawner_system")
 	local heal, fire = cs:spawned_unit_lookup(Rules.cryptic_servo_skull_inject_ally), cs:spawned_unit_lookup(Rules.cryptic_servo_skull_flamethrower)
-	if heal then
-		local worst, wv
-		for i = 1, #W.players do local p = W.players[i] if not p.gone then local v = p.downed and -1 or p.health:current_health_percent() if not wv or v < wv then worst, wv = p, v end end end
-		if worst and (worst.downed or wv < 0.45) then
-			if worst.downed then PL.get_up(worst, W.t) end
-			worst.buffs:add_internally_controlled_buff("cryptic_servo_skull_medicae_buff", W.t, "owner_unit", u)
-			ab:consume_ability_usage_cost("grenade_ability", 1)
-			return
-		end
+	-- the Medicae skull gets up whoever is down or in a net, within 25 m, and shields them for some seconds; it heals nobody who stands
+	local mate = heal and A.fallen(u, 25)
+	if mate and u.order_ally then
+		u.order_ally = nil
+		ab:consume_ability_usage_cost("grenade_ability", 1)
+		heal.saves, heal.saves_at = mate, W.t + E.dist(u, mate) / 12 + Actions.companion_servo_skull.inject_ally.delay_before_reviving
+		return
 	end
+	u.order_ally = nil
 	if fire and u.target and not fire.flame then
-		fire.flame = { pos = V3(u.target.pos.x, u.target.pos.y, 0), ends = W.t + Actions.companion_servo_skull.shoot_flames.duration, next = W.t + 0.7 }
+		-- put down where the horde is going, not where it is: between oneself and the thick of it, so that those at one's throat stand in it too
+		local d = E.dist(u, u.target)
+		local k = d > 0.1 and min(d * 0.6, 6) / d or 0
+		fire.flame = { pos = V3(u.pos.x + (u.target.pos.x - u.pos.x) * k, u.pos.y + (u.target.pos.y - u.pos.y) * k, 0), ends = W.t + Actions.companion_servo_skull.shoot_flames.duration, next = W.t + 0.7 }
 		if not u.buffs:has_keyword("cryptic_servo_skull_flamethrower_uses_no_charge") then ab:consume_ability_usage_cost("grenade_ability", 1) end
 	end
 end
+-- the ability template took hold of the game's function when it was loaded: replacing it in the module alone changed nothing
+Order.start_order_ability = order
+require("scripts/settings/ability/ability_templates/cryptic_servo_skull_order").actions.action_companion_start_ability.ability_function = order

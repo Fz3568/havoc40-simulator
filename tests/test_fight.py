@@ -5,11 +5,11 @@ bad = 0
 def check(name, ok, detail=''):
     global bad; bad += not ok; print('%s  %s %s' % ('ok  ' if ok else 'FAIL', name, detail), flush=True)
 _rt = None
-def arena():
-    """one community veteran and ogryn on an empty stretch of map"""
+def arena(front=None):
+    """one community veteran and ogryn on an empty stretch of map; front: a build that takes the first place"""
     global _rt
     if _rt is None: _rt = sim.new()
-    j = calib.jobs(1, 3)[0]; team = sim.prepare(_rt, j['team']); o = havoc.parse(j['order']); spec = dict(seed=5, cfg=dict(sim.CFG, press=None, bypass=None, clutter=0), level=missions.level(o['mission']), havoc_data=j['order'], mission=o['mission'], challenge=5, resistance=5, arenas=[], players=team, coordination=0)
+    j = calib.jobs(1, 3)[0]; team = sim.prepare(_rt, ([dict(front, skill=0.)] if front else []) + j['team'][:3 if front else 4]); o = havoc.parse(j['order']); spec = dict(seed=5, cfg=dict(sim.CFG, press=None, bypass=None, clutter=0), level=missions.level(o['mission']), havoc_data=j['order'], mission=o['mission'], challenge=5, resistance=5, arenas=[], players=team, coordination=0)
     g = _rt.globals(); g.W.new_mission(runtime.lua(_rt, spec)); g.M.setup(); return _rt, g
 STEP = '''function STEP(secs, think) local t0 = W.t W.dt = 0.05 while W.t - t0 < secs do W.t = math.floor((W.t + 0.05) * 20 + 0.5) / 20 if think then for i = 1, #W.players do A.think(W.players[i], 0.05, W.t) end end for i = 1, #W.players do PL.frame(W.players[i], 0.05, W.t) end E.update(0.05, W.t) T.update(0.05, W.t) W.sweep() end end
 function FOE(breed, dx, dy) for i = 1, #W.players do local p = W.players[i] p.pos.x, p.pos.y = 60 + i * 0.01, i * 30 - 30 if i > 1 then p.gone = true end end return Managers.state.minion_spawn:spawn_minion(breed, Vector3(60 + dx, dy or 0, 0), Quaternion.identity(), 2, { optional_aggro_state = "aggroed", optional_target_unit = W.players[1] }) end'''
@@ -108,7 +108,7 @@ def every(part, of=4):
     has = lambda p: {(k, p['class'], p[k]) for k in ('ability', 'blitz') if p.get(k)}
     while want:
         p = max(P, key=lambda p: len(has(p) & want)); want -= has(p); team.append(p)
-    team = team[part::of]; j = calib.jobs(1, 3)[0]; idle = []
+    team = team[part::of]; j = calib.jobs(1, 3)[0]; idle = []; dud = []
     for i in range(0, len(team), 4):
         four = (team[i:i + 4] + team[:4])[:4]; b = [builds.from_community(p) for p in four]
         for x in b: x['skill'] = 1.5
@@ -116,14 +116,29 @@ def every(part, of=4):
         try: r = sim.run(sim.new(), b, j['order'], j['seed'], maxt=170.)
         except Exception as e: check('plays through: ' + names, False, ' / '.join(str(e).split('\n')[:3])[:300]); continue
         check('plays through: ' + names, True); idle += [p['ability'] for p, q in zip(four, r['players']) if p.get('ability') and q['abilities'] == 0]
+        dud += [p['blitz'] for p, q in zip(four, r['players']) if p.get('blitz') and q['blitzes'] and not q['blitz_spent'] and p['class'] != 'psyker' and p['blitz'] != 'dauntless_ability_whip']
     for a in list(idle):                                     # some only come out in trouble: one more, longer try
         p = next(p for p in team if p.get('ability') == a); b = [dict(builds.from_community(p), skill=1.5) for _ in range(4)]; r = sim.run(sim.new(), b, calib.jobs(2, 9)[1]['order'], 77, maxt=300.)
         if any(q['abilities'] for q in r['players']): idle.remove(a)
     check('every ability goes off at least once', not idle, 'never: %s' % idle)
+    check('a blitz that is used costs a charge', not dud, 'used for nothing: %s' % dud)
 def t_every1(): every(0)
 def t_every2(): every(1)
 def t_every3(): every(2)
 def t_every4(): every(3)
+def skull(what):
+    """runs Lua with u = a real Skitarius who carries both the Purgator and the Medicae skull"""
+    from h40 import community, builds
+    p = next(p for m in community.havoc40(300) for p in m['players'] if builds.usable(p) and p['class'] == 'cryptic' and {'cryptic_flamethrower', 'cryptic_servo_skull_inject_ally'} <= set(p['build']['talents']))
+    rt, g = arena(builds.from_community(p)); rt.execute(STEP); return rt.eval('function() local u = W.players[1] u.health:set_unkillable(true) u.pos.x, u.pos.y = 60, 0 for i = 2, #W.players do W.players[i].gone = true end %s end' % what)()
+def t_flame_skull():
+    """an order for the Purgator skull did nothing at all: no fire, no charge spent, for every Skitarius who carried it"""
+    r = skull('local E0 = {} for i = 1, 16 do E0[i] = FOE("chaos_newly_infected", 8 + (i % 4) * 0.6, (i % 4) - 1.5) E0[i].bb.perception.aggro_state = "aggroed" end u.target = E0[3] A.fire(u, u.blitz, W.t) STEP(6, true) return u.stat.blitz_spent, u.stat.kills, u.stat.damage')
+    check('the flame skull burns a horde and costs a charge', r[0] == 1 and r[1] >= 5, str(r))
+def t_medicae():
+    """the Medicae skull healed people who stood, and lifted nobody out of a net"""
+    r = skull('local p = W.players[2] p.gone = false u.pos.x, p.pos.x, p.pos.y = W.anchor.x, W.anchor.x + 9, 0 local before = u.stat.blitz_spent PL.go_down(p, W.t) STEP(12, true) local up = not p.downed PL.disable(p, "netted", nil) STEP(12, true) return up, not p.disabled, u.stat.blitz_spent - before')
+    check('the Medicae skull gets up whoever is down or netted', r[0] and r[1] and r[2] >= 2, str(r))
 def t_bypass():
     """the rule for packs a group walks past looked for the wrong label, so every pack on the map was fought"""
     j = calib.jobs(4, 11)[1]; r = sim.run(sim.new(), j['team'], j['order'], j['seed'], maxt=240.); check('some packs off the path are left alone', r['skipped'] > 2, '%d enemies' % r['skipped'])
