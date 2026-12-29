@@ -71,6 +71,21 @@ require("scripts/extension_systems/weapon/actions/action_place_predicted_unit").
 	if name and Sp[name] then Sp[name](u.pos) else T.missing("placed unit " .. tostring(name)) end
 	return true
 end
+-- helping hands: whom a syringe goes to is the nearby friend who needs it most
+function A.needy(u, reach)
+	local best, bs = nil, -1
+	for i = 1, #W.players do
+		local p = W.players[i]
+		if p ~= u and not p.gone and not p.downed and HEALTH_ALIVE[p] and E.dist(u, p) < reach then
+			local s = (1 - p.health:current_health_percent()) * 1.2 + (p.tough:current_toughness_percent() < 0.35 and 1 or 0) + p.close * 0.15
+			if s > bs then best, bs = p, s end
+		end
+	end
+	return best, bs
+end
+require("scripts/extension_systems/weapon/actions/action_target_ally")._find_target = function (self)
+	self._action_module_target_finder_component.target_unit_1 = A.needy(self._player_unit, 9)
+end
 -- projectiles that turn into something when they land
 function T.deploy(u)
 	local tpl, owner = u.projectile, u.flight.owner

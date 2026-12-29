@@ -78,7 +78,7 @@ local HAND = {                                               -- abilities held l
 	psyker_smite = { "psyker_smite", { { "charge_power_sticky", 1.6 }, { "use_power", .9 } } }, psyker_chain_lightning = { "psyker_chain_lightning", { { "charge_heavy", 1.2 }, { "shoot_heavy_hold", 2.2 } } }, psyker_throwing_knives = { "psyker_throwing_knives", { { "shoot", .5 }, { "shoot", .5 }, { "shoot", .5 }, { "shoot", .6 } } },
 	preacher_relic = { "zealot_relic", { { "channel", 3.7 } } }, drone_area_buff = { "adamant_area_buff_drone", { { "instant_aim_drone", .1 }, { "instant_release_drone", 1 } } }, dauntless_drone_area_buff = { "dauntless_area_buff_drone", { { "instant_aim_drone", .1 }, { "instant_release_drone", 1 } } }, broker_stimm_field_crate = { "broker_stimm_field", { { "ability_pressed", .3 }, { "ability_released", .8 } } },
 	psyker_shield = { "psyker_force_field", { { "place_force_field", .7 } } }, psyker_shield_dome = { "psyker_force_field_dome", { { "place_force_field", .7 } } }, dauntless_banner = { "dauntless_banner", { { "place_aim_start", .1 }, { "place_aim_end", 1 } } }, dauntless_beads = { "dauntless_prayer", { { "channel", 1.2 } } },
-	dauntless_whip = { "dauntless_whip", { { "ability_pressed", .8 }, { "ability_pressed", .3 }, { "ability_pressed", .8 } } }, missile_launcher = { "missile_launcher", { { "shoot_charge", 4 } } }, dauntless_syringe_p1_m1 = { "dauntless_syringe", { { "select_aim", .1 }, { "aim_start_close", .2 }, { "use_close", .5 } } },
+	dauntless_whip = { "dauntless_whip", { { "ability_pressed", .8 }, { "ability_pressed", .3 }, { "ability_pressed", .8 } } }, missile_launcher = { "missile_launcher", { { "shoot_charge", 4 } } }, dauntless_syringe_p1_m1 = { "dauntless_syringe", { { "select_aim", .1 }, { "aim_start_close", .2 }, { "select_lunge_or_use", .9 } } },
 }
 HAND.transonic_claw_p1_m1 = { "cryptic_transonic_claw", { { "lunge_aim_end", 1.2 } } }      -- drawn like a weapon: aims by itself, strikes on letting go
 A.HAND, A.PRESS = HAND, PRESS
@@ -631,6 +631,10 @@ local function abilities(u, t)
 	end
 	local c = u.combat
 	local ready = c and A.ready(u, c)
+	if ready and c.name == "dauntless_syringe" then              -- for the others: their trouble counts, not one's own
+		local mate, need = A.needy(u, 8)
+		if mate then trouble = need * 1.3 else ready = false end
+	end
 	if not ready then u.ability_from = nil elseif not u.ability_from then u.ability_from = t + sk.ability_hold * -log(max(0.02, random())) end
 	if ready then
 		local need = c.use == "escape" and 1.6 or c.use == "defend" and 1.3 or 1.1
