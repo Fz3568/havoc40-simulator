@@ -56,58 +56,67 @@ A second player of a class, or a missing class, is filled by who suits best (`A.
 
 ## How it was fitted, and how well it matches
 
-Real players: 300 rank-40 missions, 1,074 player runs over 5 minutes (community dump). Simulated: 122 missions of real community teams
-with random skill and coordination, 2026-12-29 (`diag/validate.py`), final settings, two batches; the second was played only after the
-settings were fixed.
+Real players: 300 rank-40 missions, 1,074 player runs over 5 minutes (community dump). Simulated: 240 missions of real community teams
+with random skill and coordination, 2026-12-29, two batches of 120 (`diag/fit.py`, `diag/validate.py`). Between them only the choice of
+attacks for weapons that run hot and the powering-up of weapons changed; the second batch was drawn fresh.
 
-Fitted by hand on totals only: `press`, walking speeds, `bypass`, station places, the strength of the two dials (from how much players
-differ inside a team and teams from each other, `diag/spread.py`), how long an ability lies ready, and the typical player's dodge and
-reaction values. **Nothing was fitted per class, weapon or talent.**
+Fitted by hand on totals only: how often enemies get a blow in (`press`: trash, elites, bosses, guns, hazards, grabs), walking speeds,
+the share of packs a group walks past (`bypass`), station places, the strength of the two dials (`diag/spread.py`), how long an ability
+lies ready, the rhythm of melee (bursts and breathers, after one player's combat logs) and the typical player's dodge and reaction
+values. **Nothing was fitted per class, weapon or talent.**
 
 | per player and minute | sim | real |
 |---|---|---|
-| kills, 10/25/50/75/90% of players | 12 / 17 / 22 / 29 / 38 | 8 / 12 / 19 / 27 / 39 |
-| health lost, same | 8 / 11 / 19 / 34 / 52 | 10 / 15 / 23 / 35 / 52 |
-| damage (thousand), same | 22 / 29 / 38 / 48 / 60 | 13 / 20 / 29 / 40 / 54 |
-| elites / specials killed | 3.9 / 2.3 | 3.2 / 2.1 |
-| abilities used | 1.3 | 1.1 |
-| deaths, median / 90% | 0.06 / 0.22 | 0.05 / 0.16 |
-| caught by mutant / hound / trapper | 0.09 / 0.07 / 0.05 | 0.12 / 0.04 / 0.03 |
-| downs from bullets / elite melee / horde / bosses / fire | 31 / 19 / 10 / 19 / 9% | 36 / 25 / 15 / 13 / 8% |
-| minutes until a lost run ends (runs over 5 min) | 13.7 | 13.6 |
+| damage, bosses included (thousand), 10/25/50/75/90% of players | 19 / 25 / 34 / 45 / 57 | 16 / 25 / 35 / 46 / 60 |
+| melee damage, same | 2 / 7 / 13 / 20 / 26 | 0 / 2 / 12 / 20 / 28 |
+| ranged damage, same | 0.5 / 1 / 3 / 12 / 22 | 0.1 / 1 / 4 / 13 / 25 |
+| kills, same | 11 / 15 / 20 / 28 / 37 | 8 / 12 / 19 / 27 / 39 |
+| health lost, same | 6 / 10 / 17 / 27 / 40 | 10 / 15 / 23 / 35 / 52 |
+| caught by mutant / hound / trapper | 0.09 / 0.06 / 0.04 | 0.12 / 0.04 / 0.03 |
+| downs from bullets / elite melee / horde / bosses / fire | 32 / 25 / 10 / 16 / 8% | 36 / 25 / 15 / 13 / 8% |
+
+| whole missions | sim | real |
+|---|---|---|
+| enemies killed in a won run | 3,516 | 3,407 |
+| of these trash / elites / specials | 2,557 / 568 / 377 | 2,520 / 555 / 356 |
 | minutes a won run takes | 39 | 33 |
-| **runs won (runs over 5 min)** | **36%** | **33%** |
+| minutes until a lost run ends (runs over 5 min) | 11.6 | 13.6 |
+| **runs won (runs over 5 min)** | **39%** | **33%** |
 
 How well differences between groups come out (r = correlation with the real medians, 1 = perfect):
 
-| | 8 classes | 35 class + melee weapon | 28 class + ranged weapon |
+| | 8 classes | 38 class + melee weapon | 30 class + ranged weapon |
 |---|---|---|---|
-| all damage | 0.76 | 0.67 | 0.67 |
-| melee damage | 0.93 | 0.74 | 0.87 |
-| ranged damage | 0.99 | 0.77 | 0.76 |
-| elite kills | 0.71 | 0.64 | 0.65 |
-| special kills | 0.27 | 0.30 | 0.30 |
-| health lost | 0.52 | 0.30 | 0.41 |
+| all damage | 0.73 | 0.68 | 0.43 |
+| melee damage | 0.92 | 0.80 | 0.82 |
+| ranged damage | 0.99 | 0.86 | 0.79 |
+| elite kills | 0.88 | 0.80 | 0.63 |
+| special kills | 0.48 | 0.41 | 0.18 |
+| health lost | 0.76 | 0.36 | 0.33 |
 
-Real winning teams get further in the sim than real losing teams (64% against 50% of the map; the right one of a pair is ahead 61% of the
-time, 50% would be chance).
+The comparison itself was checked on 2026-12-29 (60 missions per build, skill +1): of three Skitarius builds, the one without blessings,
+perks and curios came out clearly worst (15 points less of the mission than the best, a third less damage, more downs), while two real
+builds of the same player were too close to call on progress, survival and wins.
 
-The comparison itself was checked on 2026-12-29 (59 missions per build, skill +1): against the better of two real Skitarius builds, a copy
-of the other one without blessings, perks and curios came out clearly worse in every respect that matters.
+**Mind the definitions in the uploads:** `total_damage` leaves bosses out, `melee_damage` and `ranged_damage` include them. Always compare
+with `all_damage` (added when the data is loaded).
 
 ## Limits
 
-- **Everybody deals about 30% too much damage**, some classes more: Arbites +63%, Ogryn +47%, Hive Scum +40%, Skitarius +39%, Veteran +38%;
-  Sister +17%, Zealot +12%, Psyker -7%. Comparisons inside one class are safer than across classes.
-- **The coordination dial is an assumption.** At +2 typical players won 60-70% of their runs, before the dials were made gentler; nothing
-  in the data says how good real groups at +2 are. Team roles alone made no measurable difference (45 missions: 81% against 83% of the map).
-- All simulated teams kill at the same pace; real ones differ a lot (`diag/spread.py`). Won runs take 6 minutes longer than real ones.
-- Health lost per class and weapon is only roughly right.
-- `press` is low (0.17: an enemy with a chance to strike takes one in six). It stands for everything the corridor leaves out: doors, ledges,
+- **It cannot tell real winning teams from losing ones by their builds** (48%, a coin flip, over 240 missions). Skill matters more, and the
+  real players' skill is unknown. Use it to compare builds in the same seat, not to predict who wins.
+- **Classes differ by about 19% from real damage**: Ogryn +25%, Arbites +24%, Veteran +16%, Skitarius +6%, Sister -12%, Psyker -15%, Hive
+  Scum -23%, Zealot -29%. Comparisons inside one class are safer than across classes.
+- Weapons furthest off (`diag/weapfit.py`): shields of Ogryn and Arbites about +50% (real owners block and taunt more), lightning staff and
+  thunder hammer about -40%, Zealot's flamer -30%.
+- **The coordination dial is an assumption.** Nothing in the data says how good real groups at +2 are. Team roles alone made no
+  measurable difference (45 missions: 81% against 83% of the map).
+- All simulated teams kill at the same pace; real ones differ a lot. Won runs take 6 minutes longer than real ones.
+- `press` is low (0.2: an enemy with a chance to strike takes one in five). It stands for everything the corridor leaves out: doors, ledges,
   detours, crowding, target changes. Builds that live off specific terrain or positions cannot be judged.
 - Not simulated: barrels and other hazards, stims other than corruption, the Sister's buff-drone pulses, friendly blocking of shots, dashes
   (Chordclaw, syringe and charges strike without the leap).
-- Objective timing is assumed (`missions.py`, `ARENAS`). Trappers, mutants and hounds arrive a little too rarely in long runs.
+- Objective timing is assumed (`missions.py`, `ARENAS`).
 - Runs with the same seed are not identical, only statistically the same. Very rarely a mission never ends; it is given up and reported.
 
 ## Where it runs
@@ -140,8 +149,8 @@ outside the repository. The workflow starts by hand only, and only its unlock an
     py -3.13 -E tests/test_core.py [orders|spawner|builds|damage]     # local, 10-60 s each
 
 `tests/test_fight.py` guards the mistakes found while building this: enemies freezing 5-7 m away, suppressed shooters staying awake for
-good, kills giving no toughness and no kill talents, slides not counting as dodges, unpaired comparisons, abilities that never go off, and
-a rescue taking 35% of the maximum health away every time.
+good, kills giving no toughness and no kill talents, slides not counting as dodges, unpaired comparisons, abilities that never go off, a
+rescue taking 35% of the maximum health away every time, packs that could not be passed by, and players who never pause.
 
 ## Files
 
