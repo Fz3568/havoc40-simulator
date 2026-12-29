@@ -29,7 +29,7 @@ argument: put the spec into a file and pass `'@file.json'`.
 5. Put the new numbers into the README, limits included.
 
 A run of 120 missions takes 5 to 10 minutes on 12 machines. `"configs"` in the spec may hold several settings, each played on the same
-missions, with `"cfg": {...}` overriding `CFG` in `h40/sim.py`; `python diag/pairs.py <folder>` compares two of them mission by mission.
+missions, with `"cfg": {...}` overriding `CFG` in `h40/sim.py`, and `"only": "cryptic"` for teams that have a certain class; `python diag/pairs.py <folder>` compares two of them mission by mission.
 
 ## Rules
 
@@ -79,6 +79,13 @@ Diagnostics are started like any other run, with a spec such as `{"diag": "cls.p
 
 ## Things that cost hours
 
+- **Things that never happen make no noise.** The Skitarius' flame skull, thrown knives and flash grenades did nothing for days, and every
+  build that carries them was judged without them. `t_every1` to `t_every4` now fail when a blitz is used and no charge is gone. Before
+  judging a build, look at `src.py`: is every part of it in the list?
+- A game template keeps the function it was given when it was loaded. Replacing the function in its module later changes nothing: replace it in
+  the template too.
+- What an ability is for (`USE` in `agent.lua`) is looked up by the name of the weapon template in the hand, not by the ability's name. A name
+  that is not found counts as a crowd ability, silently.
 - The game's managers often only set a flag and leave the rest to behaviour trees, which do not run here. Somebody has to act on the flag.
 - A dead unit may leave its side only after all kill effects ran, or kills give no toughness and set off no talents.
 - Whatever is skipped for enemies far away must still recover there, suppression for example.
