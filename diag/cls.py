@@ -19,3 +19,10 @@ for k in [int(x) for x in sys.argv[1].split(',')]:
 L=dict(g.CL.items()); D=dict(g.CD.items()); T=L.pop('~all',0) or 1; H=L.pop('~heat',0); C=L.pop('~close',0); print('runs',n,'player-min %.1f dmg/min %.0f mean heat %.2f close %.1f'%(T/60,D.get('~all',0)/T*60,H/T,C/T)); rows=[(k,L.pop(k)) for k in list(L) if k.startswith('~row')]
 print(' rows:',', '.join('%s %.0f%%'%(k[5:],100*v/T) for k,v in sorted(rows,key=lambda x:-x[1])[:5]))
 for k,v in sorted(L.items(),key=lambda x:-x[1])[:20]: print('  %-46s %5.1f%%  %6.0f dmg/min  %4.1f%% of damage'%(k[:46],100*v/T,D.get(k,0)/v*60,100*D.get(k,0)/max(1,D['~all'])))
+G=collections.Counter(); H2=collections.Counter()
+for k,v in L.items():
+    g=k.split(':')[0] if k[:4] in ('sec:','pri:','com:','gre:') else k.split(' ')[0]
+    if g=='sec' or g=='pri': g+=' '+('vent' if 'vent' in k else 'reload' if 'reload' in k else 'draw' if 'wield' in k else 'nothing' if ' none' in k else 'attack')
+    G[g]+=v; H2[g]+=D.get(k,0)
+print('time by kind: '+' | '.join('%s %.0f%% (%.0f%% of damage)'%(k,100*v/T,100*H2[k]/max(1,D['~all'])) for k,v in G.most_common(14)))
+print('doing nothing, why: '+' | '.join('%s %.1f%%'%(k,100*v/T) for k,v in sorted(L.items(),key=lambda x:-x[1]) if ' none' in k)[:900])

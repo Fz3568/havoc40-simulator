@@ -7,5 +7,5 @@ for m in community.havoc40(300):
         if p[o.get('by', 'ranged')] == W and builds.usable(p) and n < o.get('n', 2):
             n += 1; b = builds.from_community(p); d = policy.bench(rt, b, use_cache=False); print('##', p['class'], p['melee'], p['ranged'])
             for g in ('melee', 'ranged'):
-                for r in d[g]: print('  ', g, '%-62s' % r['name'][:62], ' '.join('%s %5.0f' % (c[:12], v[0]) for c, v in sorted(r['class'].items()) if c in ('near_horde', 'horde', 'special', 'near_flak', 'flak')), 'heat/s %.2f' % max(v[5] for v in r['class'].values()))
+                for r in d[g]: print('  ', g, '%-62s' % r['name'][:62], ' '.join('%s %5.0f' % (c[:12], v[0]) for c, v in sorted(r['class'].items()) if c in ('near_horde', 'horde', 'special', 'flak', 'monster', 'carapace', 'rager')), 'heat/s %.2f' % max(v[5] for v in r['class'].values()))
             print('   errors', d['errors'][:3])
