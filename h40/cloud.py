@@ -40,6 +40,7 @@ def work(mode):
             mine = [r for r in R if r['tag']['config'] == c]
             if mine: calib.line(mine, json.dumps(o))
             if mine and spec.get('report'): calib.report(mine); print(flush=True)
+MOST = 12                                                # machines per run, and one big run at a time: free machines are for testing this project, not for a farm
 def _gh(*a):
     r = subprocess.run(['gh', *a], capture_output=True, text=True, encoding='utf-8', cwd=paths.ROOT)
     if r.returncode: print('gh:', r.stderr.strip()[:300], file=sys.stderr)
@@ -48,7 +49,8 @@ def start(spec, shards=8):
     """starts the workflow with the code that is on GitHub; returns the number of the run"""
     from . import vault
     if subprocess.run(['git', 'status', '--porcelain'], capture_output=True, text=True, cwd=paths.ROOT).stdout.strip(): print('note: local changes that are not pushed are not part of this run', file=sys.stderr)
-    L = lambda: [r['databaseId'] for r in json.loads(_gh('run', 'list', '-w', 'sim.yml', '--limit', '5', '--json', 'databaseId') or '[]')]
+    shards = max(1, min(MOST, shards)); L = lambda k='databaseId': [r[k] for r in json.loads(_gh('run', 'list', '-w', 'sim.yml', '--limit', '5', '--json', 'databaseId,status') or '[]')]
+    if shards > 6 and sum(x != 'completed' for x in L('status')) > 1: raise SystemExit('two runs are still going; wait for one of them')
     old = set(L()); _gh('workflow', 'run', 'sim.yml', '-f', 'spec=' + vault.seal_text(json.dumps(spec, separators=(',', ':'))), '-f', 'shards=%d' % shards)
     for _ in range(20):
         time.sleep(3); new = [r for r in L() if r not in old]
