@@ -132,6 +132,12 @@ def t_rhythm():
     rt, g = arena(); rt.execute(STEP); r = rt.eval('''function() local u = W.players[1] u.policy = { melee = u.policy.melee, ranged = {} } u.role = "melee" u.health:set_unkillable(true) for i = 1, 2 do FOE("chaos_armored_infected", 1.6, i - 1.5) end local s, rest = 0, 0
       for i = 1, 600 do if u.rest_until and W.t < u.rest_until then rest = rest + 1 end for j = 1, #W.enemies do W.enemies[j].health._damage = 0 end STEP(0.05, true) end return u.stat.swings, rest / 600 end''')()
     check('melee comes in bursts', r[0] > 10 and 0.2 < r[1] < 0.85, 'swings %d, resting %.0f%% of 30 s' % (r[0], 100 * r[1]))
+def t_switches():
+    """a power mode that was on got pressed again and went off, and guns already raised waited for an aim button nobody answered"""
+    rt, g = arena(); r = rt.eval('''function() local u = W.players[1] local a = u.ud:write_component("alternate_fire") local p = u.ud:write_component("slot_primary") local was = u.slot local out = {}
+      u.slot = "slot_secondary" a.is_active = false out[1] = B.powered(u, "zoom") a.is_active = true out[2] = B.powered(u, "zoom") out[3] = B.powered(u, "zoom_shoot") a.is_active = false
+      u.slot = "slot_primary" p.special_active = false out[4] = B.powered(u, "special_action") p.special_active = true out[5] = B.powered(u, "special_action") out[6] = B.powered(u, "start_attack") p.special_active = false u.slot = was return unpack(out) end''')()
+    check('what is already on is not pressed again', tuple(bool(x) for x in r) == (False, True, False, False, True, False), str(r))
 def t_ritualist():
     """ritualists asked for the list of ritual shields and got nothing, which ended the mission"""
     rt, g = arena(); rt.execute(STEP); r = rt.eval('function() local e = FOE("cultist_ritualist", 12) e.bb.perception.aggro_state = "aggroed" STEP(4) return e.pos ~= nil end')()

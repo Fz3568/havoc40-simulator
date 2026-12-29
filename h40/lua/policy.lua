@@ -82,8 +82,12 @@ local function place(spec, k, u)
 	return e
 end
 -- runs one repeated sequence for `secs`; returns damage/s, kills/s, staggers/s per enemy, ammunition used/s
--- a power mode that is already on is not pressed again: with weapons that keep it on, that would switch it off
-function B.powered(u, tok) return tok == "special_action" and u.slot == "slot_primary" and u.ud:read_component("slot_primary").special_active and true or false end
+-- what is already on is not pressed again: a power mode that stays on would be switched off, and a gun that is already up ignores the button for as long as one waits
+local AIMS = { zoom = true, brace = true, brace_pressed = true, brace_held = true }
+function B.powered(u, tok)
+	if tok == "special_action" then return u.slot == "slot_primary" and u.ud:read_component("slot_primary").special_active and true or false end
+	return AIMS[tok] and u.slot == "slot_secondary" and u.ud:read_component("alternate_fire").is_active and true or false
+end
 function B.try(u, slot, prefix, loop, spec, secs)
 	clear_field()
 	W.dt = 0.05
