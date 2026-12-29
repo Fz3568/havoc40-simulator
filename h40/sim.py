@@ -3,7 +3,7 @@ import time
 from . import runtime, missions, havoc, policy
 FILES = ('world.lua', 'player.lua', 'combat.lua', 'fast.lua', 'driver.lua', 'things.lua', 'enemies.lua', 'players.lua', 'policy.lua', 'agent.lua', 'areas.lua', 'mission.lua')
 CFG = dict(dt=.05, side_room_share=.5, event_spawners=[3, 6], event_spawner_dist=[8, 22], spawner_spacing=14, spawner_density=.6, monster_sections=6, aggro_range=22,
-           travel_speed=4.2, push_speed=3.6, opening_skill=.35, opening_coord=.35, hold_threat=12, work_threat=1e9, supply_found=.8, station_charges=2, respawn_ahead=25, clutter=.65, bypass=[.1, .2], stations_at=[.1, .28, .62, .78], press=dict(melee=.2, elite=.23, boss=.1, ranged=.2, sniper=.07, hazard=.12, grab=.36, blast=.2))
+           travel_speed=4.2, push_speed=3.6, opening_skill=.35, opening_coord=.35, hold_threat=12, work_threat=1e9, supply_found=.8, ammo_found=.45, station_charges=2, respawn_ahead=25, clutter=.65, bypass=[.1, .2], stations_at=[.1, .28, .62, .78], press=dict(melee=.2, elite=.23, boss=.1, ranged=.2, sniper=.07, hazard=.12, grab=.36, blast=.2))
 def new(): return runtime.new(*FILES)
 def prepare(rt, builds):
     """adds the bench results (which attacks work best) to every build"""
@@ -24,5 +24,5 @@ def run(rt, team, order, seed, coordination=0., cfg=None, maxt=3600., probe=None
     r = runtime.py(g.W.result); r['players'] = []
     for i in range(1, len(team) + 1):
         u = g.W.players[i]; s = runtime.py(u.stat); s['cls'] = team[i - 1]['archetype']; s['ammo'] = g.A.ammo_left(u)[0]; s['down_log'] = runtime.py(u.down_log); s['taken_by'] = runtime.py(u.taken_by); r['players'].append(s)
-    r['spawned'] = runtime.py(g.W.spawned); sk = runtime.py(g.W.skipped); r['skipped'] = sum(sk.values()) if isinstance(sk, dict) else 0; r['spawned'] = {k: v - (sk.get(k, 0) if isinstance(sk, dict) else 0) for k, v in r['spawned'].items()} if isinstance(r['spawned'], dict) else {}; r['killed'] = runtime.py(g.W.killed); r['events'] = runtime.py(g.E.stats); r['disables'] = runtime.py(g.PL.log_disable); r['coverage'] = runtime.py(g.COVERAGE); r['wall'] = time.time() - t0
+    r['spawned'] = runtime.py(g.W.spawned); sk = runtime.py(g.W.skipped); r['skipped'] = sum(sk.values()) if isinstance(sk, dict) else 0; r['ammo_taken'] = g.W.ammo_taken or 0; r['spawned'] = {k: v - (sk.get(k, 0) if isinstance(sk, dict) else 0) for k, v in r['spawned'].items()} if isinstance(r['spawned'], dict) else {}; r['killed'] = runtime.py(g.W.killed); r['events'] = runtime.py(g.E.stats); r['disables'] = runtime.py(g.PL.log_disable); r['coverage'] = runtime.py(g.COVERAGE); r['wall'] = time.time() - t0
     return r

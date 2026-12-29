@@ -64,16 +64,15 @@ end
 ---------------------------------------------------------------- supplies: the Havoc pickup pools, spread over the path
 local function setup_supplies()
 	local L = W.level.length
-	W.supplies, W.stations = {}, {}
+	W.supplies, W.stations, W.ammo_taken = {}, {}, 0
 	local D = Pools.default_distribution_pool
 	local H = Overrides.havoc_pickups and Overrides.havoc_pickups.pickup_settings or {}
 	local diff = 5
 	local function count(pool, group, name)
 		local d = D[pool] and D[pool][group] and D[pool][group][name]
 		local h = H[pool] and H[pool][group] and H[pool][group][name]
-		if type(h) == "function" then local r = h(d) h = type(r) == "table" and r or nil end
-		local v = type(h) == "table" and #h > 0 and h or d
-		return v and (v[min(#v, diff)] or 0) or 0
+		local function of(v) return type(v) == "table" and #v > 0 and (v[min(#v, diff)] or 0) or 0 end
+		return max(0, of(d) + of(h))                         -- the order's numbers come on top of the usual ones, as the pickup system adds them up
 	end
 	W.supply_counts = {}
 	for pool in pairs(D) do
@@ -86,7 +85,7 @@ local function setup_supplies()
 						for _ = 1, n do
 							local x
 							if pool:find("event") then local a = W.arenas[pool == "mid_event" and 1 or #W.arenas] x = a and a.x - random() * 5 or random() * L else x = (0.03 + 0.95 * random()) * L end
-							W.supplies[#W.supplies + 1] = { x = x, name = name, found = random() < W.cfg.supply_found }
+							W.supplies[#W.supplies + 1] = { x = x, name = name, found = random() < ((Clips[name] or name == "ammo_cache_pocketable") and W.cfg.ammo_found or W.cfg.supply_found) }
 						end
 					end
 				end
@@ -112,7 +111,8 @@ local function take(s)
 	if Clips[s.name] then
 		-- a sharing group hands it to whoever needs it most; otherwise whoever walks past takes it
 		local u = random() < W.players[1].co.share + 0.2 and neediest(function (p) return (A.ammo_left(p)) end) or W.players[random(#W.players)]
-		if u and not u.gone then give_ammo(u, Clips[s.name].ammunition_percentage * mod) end
+		if u and A.ammo_left(u) > 0.9 then u = neediest(function (p) return (A.ammo_left(p)) end) end      -- nobody takes what they cannot carry
+		if u and not u.gone and A.ammo_left(u) < 1 then W.ammo_taken = (W.ammo_taken or 0) + 1 give_ammo(u, Clips[s.name].ammunition_percentage * mod) end
 	elseif s.name == "small_grenade" then
 		local u = neediest(function (p) if not p.blitz or p.ability:max_ability_charges("grenade_ability") == 0 then return 99 end return p.ability:remaining_ability_charges("grenade_ability") / max(1, p.ability:max_ability_charges("grenade_ability")) end)
 		if u and u.blitz then u.ability:restore_ability_charge("grenade_ability", 1) end

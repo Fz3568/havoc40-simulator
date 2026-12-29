@@ -138,6 +138,10 @@ def t_switches():
       u.slot = "slot_secondary" a.is_active = false out[1] = B.powered(u, "zoom") a.is_active = true out[2] = B.powered(u, "zoom") out[3] = B.powered(u, "zoom_shoot") a.is_active = false
       u.slot = "slot_primary" p.special_active = false out[4] = B.powered(u, "special_action") p.special_active = true out[5] = B.powered(u, "special_action") out[6] = B.powered(u, "start_attack") p.special_active = false u.slot = was return unpack(out) end''')()
     check('what is already on is not pressed again', tuple(bool(x) for x in r) == (False, True, False, False, True, False), str(r))
+def t_supplies():
+    """the Havoc order's extra ammunition was laid out instead of the usual packs, not on top of them: a third of what a real map holds"""
+    j = calib.jobs(1, 3)[0]; rt = sim.new(); sim.run(rt, j['team'], j['order'], j['seed'], maxt=2.); n = dict(rt.globals().W.supply_counts.items())
+    check('a map holds the packs the game lays out', n.get('small_clip') == 38 and n.get('large_clip') == 22 and n.get('ammo_cache_pocketable', 0) >= 1, str(n))
 def t_ritualist():
     """ritualists asked for the list of ritual shields and got nothing, which ended the mission"""
     rt, g = arena(); rt.execute(STEP); r = rt.eval('function() local e = FOE("cultist_ritualist", 12) e.bb.perception.aggro_state = "aggroed" STEP(4) return e.pos ~= nil end')()
