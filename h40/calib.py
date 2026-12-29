@@ -9,9 +9,9 @@ def orders():
     return [('armored_infected', 'rotten_armor')] * 71 + [('armored_infected', 'poxwalker_spewers')] * 38 + [('poxwalker_spewers', 'rotten_armor')] * 28 + [('chaos_rituals', 'poxwalker_spewers')] * 25 + [('armored_infected', 'chaos_rituals')] * 23 + [('chaos_rituals', 'rotten_armor')] * 15
 def teams():
     return [m for m in community.havoc40(300) if len(m['players']) == 4 and all(builds.usable(p) for p in m['players'])]
-def jobs(n, seed=1, skill=None, coordination=0., **kw):
-    """skill: one value for everybody, or {'mean': m, 'sd': s} to draw each player's"""
-    r = random.Random(seed); ms = teams(); O = orders(); out = []
+def jobs(n, seed=1, skill=None, coordination=0., only=None, **kw):
+    """skill: one value for everybody, or {'mean': m, 'sd': s} to draw each player's; only: a class every team must have"""
+    r = random.Random(seed); ms = [m for m in teams() if not only or any(p['class'] == only for p in m['players'])]; O = orders(); out = []
     for i in range(n):
         m = r.choice(ms); mis = m['mission'] if m['mission'] in missions.HAVOC_MAPS else r.choice(missions.HAVOC_MAPS)
         team = [builds.from_community(p) for p in m['players']]
