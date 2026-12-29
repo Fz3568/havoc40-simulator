@@ -135,6 +135,13 @@ def t_flame_skull():
     """an order for the Purgator skull did nothing at all: no fire, no charge spent, for every Skitarius who carried it"""
     r = skull('local E0 = {} for i = 1, 16 do E0[i] = FOE("chaos_newly_infected", 8 + (i % 4) * 0.6, (i % 4) - 1.5) E0[i].bb.perception.aggro_state = "aggroed" end u.target = E0[3] A.fire(u, u.blitz, W.t) STEP(6, true) return u.stat.blitz_spent, u.stat.kills, u.stat.damage')
     check('the flame skull burns a horde and costs a charge', r[0] == 1 and r[1] >= 5, str(r))
+def t_chordclaw():
+    """the Chordclaw stayed in the pocket on a boss, and struck whatever stood nearest instead of the elite beside it"""
+    from h40 import community, builds
+    p = next(p for m in community.havoc40(300) for p in m['players'] if builds.usable(p) and 'cryptic_chordclaw' in p['build']['talents']); rt, g = arena(builds.from_community(p)); rt.execute(STEP)
+    r = rt.eval('''function() local u = W.players[1] u.health:set_unkillable(true) u.sk.ability_sense, u.sk.ability_delay = 1, 0.1 for i = 2, #W.players do W.players[i].gone = true end local e = FOE("chaos_plague_ogryn", 3) u.pos.x, u.pos.y = W.anchor.x, 0 e.pos.x = u.pos.x + 3
+      local n = u.stat.abilities STEP(12, true) local used = u.stat.abilities - n W.kill(e) W.sweep() local big = FOE("chaos_ogryn_executor", 4) FOE("chaos_newly_infected", 1.5) u.pos.x, u.pos.y = W.anchor.x, 0 big.pos.x = u.pos.x + 4 return used, A.prey(u, 5) == big end''')()
+    check('the Chordclaw is for the boss and the Crusher', r[0] >= 2 and r[1], str(r))
 def t_medicae():
     """the Medicae skull healed people who stood, and lifted nobody out of a net"""
     r = skull('local p = W.players[2] p.gone = false u.pos.x, p.pos.x, p.pos.y = W.anchor.x, W.anchor.x + 9, 0 local before = u.stat.blitz_spent PL.go_down(p, W.t) STEP(12, true) local up = not p.downed PL.disable(p, "netted", nil) STEP(12, true) return up, not p.disabled, u.stat.blitz_spent - before')

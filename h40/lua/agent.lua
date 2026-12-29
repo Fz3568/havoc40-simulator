@@ -125,17 +125,34 @@ function A.ability_plan(u, kind, ab)
 	T.missing("ability " .. tostring(ab.name))
 end
 -- what a thing is good for: decides when the agent reaches for it
-local USE = { krak_grenade = "armour", psyker_smite = "elite", psyker_throwing_knives = "special", ogryn_grenade_friend_rock = "special", missile_launcher = "armour", ogryn_grenade_box = "elite", zealot_dash = "engage", ogryn_charge = "engage", adamant_charge = "engage", cryptic_chordclaw = "elite", zealot_invisibility = "escape", veteran_stealth_combat_ability = "escape", smoke_grenade = "cover", cryptic_force_field = "defend", psyker_force_field = "defend", psyker_force_field_dome = "defend", zealot_relic = "defend", dauntless_syringe = "defend" }
+local USE = { krak_grenade = "armour", psyker_smite = "elite", psyker_throwing_knives = "special", ogryn_grenade_friend_rock = "special", missile_launcher = "armour", ogryn_grenade_box = "elite", zealot_dash = "engage", ogryn_charge = "engage", adamant_charge = "engage", cryptic_chordclaw = "elite", cryptic_transonic_claw = "elite", zealot_invisibility = "escape", veteran_stealth_combat_ability = "escape", smoke_grenade = "cover", cryptic_force_field = "defend", psyker_force_field = "defend", psyker_force_field_dome = "defend", zealot_relic = "defend", dauntless_syringe = "defend" }
 function A.use_of(n) return USE[n] or "crowd" end
 function A.ready(u, plan)
 	if not plan then return false end
 	local ab = u.ability
 	return ab:can_use_ability(plan.kind) and true or false
 end
+-- what a single hard blow is saved for: the boss first, then armour and ragers, then other elites and disablers; nobody spends it on the walking dead
+local PREY = { monster = 10, carapace = 6, rager = 5, flak = 3 }
+function A.prey(u, reach)
+	local best, bs
+	for i = 1, #W.enemies do
+		local e = W.enemies[i]
+		if HEALTH_ALIVE[e] and e.kind ~= "passive" and e.kind ~= "bomber" and (e.breed.tags.elite or e.breed.tags.monster or e.kind == "captain" or e.kind == "mutant") then
+			local d = E.dist(u, e) - (e.breed.tags.monster and 1.5 or 0)
+			if d < reach then
+				local s = (PREY[A.class_of(e.breed)] or 3) - d * 0.3
+				if e.health:current_health() < 800 then s = s - 4 end      -- anything finishes that one
+				if s > 0 and (not bs or s > bs) then best, bs = e, s end
+			end
+		end
+	end
+	return best, bs
+end
 function A.fire(u, plan, t)
 	u.casting = { plan = plan, step = 0, at = t, rep = 1, started = t }
 	-- the Chordclaw held strikes one target; tapped it sweeps (Axial Slash) or stabs, which is what a crowd calls for
-	if plan.name == "cryptic_transonic_claw" and u.close >= 3 and u.talent:has_special_rule("cryptic_chordclaw_do_horizontal_swipe") and not (u.elites >= 1 and u.target and u.target.breed and u.target.breed.tags.elite and E.dist(u, u.target) < 3.5) then u.casting.steps = { { "instant_ability_use", 1.1 } } end
+	if plan.name == "cryptic_transonic_claw" and u.close >= 3 and u.talent:has_special_rule("cryptic_chordclaw_do_horizontal_swipe") and not (u.target and A.prey(u, 3.5) == u.target) then u.casting.steps = { { "instant_ability_use", 1.1 } } end
 	u.input.q.weapon_action = nil
 end
 local function cast(u, t)
@@ -187,6 +204,7 @@ local function class_of(b)
 	CLASS[n] = c
 	return c
 end
+A.class_of = class_of
 A.class_of = class_of
 local DANGER = { renegade_netgunner = 10, chaos_hound = 9, chaos_armored_hound = 9, chaos_hound_mutator = 9, cultist_mutant = 8, cultist_mutant_mutator = 7, renegade_sniper = 9, chaos_poxwalker_bomber = 8, renegade_grenadier = 7, cultist_grenadier = 7, renegade_flamer = 8, cultist_flamer = 8, chaos_poxwalker_spewer = 5,
 	renegade_gunner = 6.5, cultist_gunner = 6.5, chaos_ogryn_gunner = 6.5, renegade_plasma_gunner = 7, renegade_radio_operator = 6, renegade_shocktrooper = 5.5, cultist_shocktrooper = 5.5, renegade_berzerker = 5, cultist_berzerker = 5, renegade_executor = 4.5, chaos_ogryn_executor = 4.5, chaos_ogryn_bulwark = 2.5, chaos_ogryn_houndmaster = 4.5, renegade_assault = 3, cultist_assault = 3, renegade_rifleman = 2.6 }
@@ -699,17 +717,19 @@ local function abilities(u, t)
 		local mate, need = A.needy(u, 8)
 		if mate then trouble = need * 1.3 else ready = false end
 	end
+	local prey = ready and c.use == "elite" and A.prey(u, 5) or nil
+	if prey and (prey.breed.tags.monster or prey.kind == "captain") then u.ability_from = t end      -- the boss is what the charges were kept for: all of them, one after the other
 	if not ready then u.ability_from = nil elseif not u.ability_from then u.ability_from = t + sk.ability_hold * -log(max(0.02, random())) end
 	if ready then
 		local need = c.use == "escape" and 1.6 or c.use == "defend" and 1.3 or 1.1
-		if c.use == "elite" then need = u.elites >= 1 and u.nearest_d < 5 and 0.5 or 2.2 elseif c.use == "engage" then need = u.pack >= 5 and 0.8 or 1.5 end
+		if c.use == "elite" then need = prey and 0 or 2.2 elseif c.use == "engage" then need = u.pack >= 5 and 0.8 or 1.5 end
 		if (W.t - (W.team_ability_t or -99)) < 5 and random() < u.co.stagger_abilities then need = need + 0.9 end
 		if c.name:find("psyker_shout") and heat(u) > 0.72 then trouble, u.ability_from = trouble + 1.5, t end      -- the shout empties the peril: that is what it is kept for
 		if trouble >= need and (t >= u.ability_from or trouble >= need + 1.6) then      -- in real trouble it does come to mind
 			u.want_ability = u.want_ability or t + sk.ability_delay * -log(max(0.05, random())) * 0.7
 			if t >= u.want_ability and random() < sk.ability_sense then
 				u.want_ability, u.ability_from = nil, nil              -- with several charges the next one has to come to mind again
-				if u.nearest then u.target = u.nearest end
+				if prey or u.nearest then u.target = prey or u.nearest end
 				A.fire(u, c, t)
 				W.team_ability_t = t
 				return
