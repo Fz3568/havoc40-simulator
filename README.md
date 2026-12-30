@@ -54,9 +54,20 @@ common in well drilled ones.
 **Ammunition is the Veteran's first.** Others take a pack only when it would not fit into the Veteran's reserve any more, also when both are
 low (`M.claims` in `mission.lua`). A group that plays together always keeps to that, an ordinary one seven times out of ten; otherwise
 whoever walks past takes it. Next to a Veteran everybody else saves: they act as if they had 25 points less left (`A.THRIFT`), except
-against bosses, disablers and other dangerous targets. An ammo crate has the game's four charges, used up on the spot (`open_crate`): an
-Ogryn whose big frag is gone goes first, then the Veteran until full but at most twice, then the Skitarius, then whoever is lowest. At
-rank 40 a charge gives 40% of the full load, and grenades only if somebody brings Field Improvisation. New since the numbers below were taken.
+against bosses, disablers and other dangerous targets. An ammo crate has the game's four charges and stays
+where it is: 15 m further on the rest is lost. At rank 40 a charge gives 40% of the full load, and grenades only if somebody brings Field
+Improvisation. All of it is in `mission.lua` (`M.crate_wanted`, `M.crate_next`, `M.HUGE`):
+
+- Put down when the Veteran is below 10% and expects a huge fight (a guess that can be wrong, `foresee`), when everybody is at 20% or less
+  and out of grenades, or when the whole group sees that a huge fight is on.
+- Huge: 12 elites awake within 40 m; or 8 with a boss; or 8 with two bombers throwing and one more special. Shotgunners never count, gunners
+  and reapers only while they fire, spewers never count as a special.
+- While it lasts only the Veteran (twice at most) and an Ogryn whose big frag is gone take from it. Otherwise the order is that Ogryn, the
+  Veteran, the Skitarius, whoever is lowest.
+- The Ogryn comes back once he has thrown his frag, as long as 8 elites or more keep coming or the Veteran has half his ammunition: twice at
+  most, three times if he had no frag to begin with.
+
+New since the numbers below were taken.
 
 A second player of a class, or a missing class, is filled by who suits best (`A.duties` in `agent.lua`). To switch roles alone:
 `"cfg":{"coord_values":{"roles":0}}`, 0 to 1.

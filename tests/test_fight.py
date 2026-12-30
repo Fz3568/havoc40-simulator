@@ -9,7 +9,7 @@ def arena(front=None):
     """one community veteran and ogryn on an empty stretch of map; front: a build that takes the first place"""
     global _rt
     if _rt is None: _rt = sim.new()
-    j = calib.jobs(1, 3)[0]; team = sim.prepare(_rt, ([dict(front, skill=0.)] if front else []) + j['team'][:3 if front else 4]); o = havoc.parse(j['order']); spec = dict(seed=5, cfg=dict(sim.CFG, press=None, bypass=None, clutter=0), level=missions.level(o['mission']), havoc_data=j['order'], mission=o['mission'], challenge=5, resistance=5, arenas=[], players=team, coordination=0)
+    j = calib.jobs(1, 3)[0]; team = sim.prepare(_rt, ([dict(b, skill=0.) for b in ([] if not front else front if isinstance(front, list) else [front])] + j['team'])[:4]); o = havoc.parse(j['order']); spec = dict(seed=5, cfg=dict(sim.CFG, press=None, bypass=None, clutter=0), level=missions.level(o['mission']), havoc_data=j['order'], mission=o['mission'], challenge=5, resistance=5, arenas=[], players=team, coordination=0)
     g = _rt.globals(); g.W.new_mission(runtime.lua(_rt, spec)); g.M.setup(); return _rt, g
 STEP = '''function STEP(secs, think) local t0 = W.t W.dt = 0.05 while W.t - t0 < secs do W.t = math.floor((W.t + 0.05) * 20 + 0.5) / 20 if think then for i = 1, #W.players do A.think(W.players[i], 0.05, W.t) end end for i = 1, #W.players do PL.frame(W.players[i], 0.05, W.t) end E.update(0.05, W.t) T.update(0.05, W.t) W.sweep() end end
 function FOE(breed, dx, dy) for i = 1, #W.players do local p = W.players[i] p.pos.x, p.pos.y = 60 + i * 0.01, i * 30 - 30 if i > 1 then p.gone = true end end return Managers.state.minion_spawn:spawn_minion(breed, Vector3(60 + dx, dy or 0, 0), Quaternion.identity(), 2, { optional_aggro_state = "aggroed", optional_target_unit = W.players[1] }) end'''
@@ -141,21 +141,54 @@ CLAIMS = '''function(claims) local function P(c, a, gone) return { build = { arc
 def t_ammo():
     """ammunition went to whoever was lowest; in real groups the Veteran has the first claim"""
     rt, g = arena(); r = rt.eval(CLAIMS)(g.M.claims); check('the Veteran comes first, others take what is left over', tuple(r) == ('veteran', 'veteran', 'ogryn', 'cryptic', 'cryptic', 'veteran', 'nobody'), str(r))
-CRATE = '''function(M, refills, ...) local P = {} for i, r in ipairs({ ... }) do P[i] = { build = { archetype = r[1] }, a = r[2], c = r[3], f = r[4], role = r[5] or "melee" } end
-  local left, frag, charges = function(p) return p.a end, function(p) return p.f and true or false end, function(p) return p.c end local wanted = M.crate_wanted(P, left, frag, charges) local used, out = {}, {}
-  for _ = 1, M.CRATE_CHARGES do local u = M.crate_next(P, used, left, frag, charges, refills) if not u then break end used[u] = (used[u] or 0) + 1 out[#out + 1] = u.build.archetype u.a = math.min(1, u.a + 0.4) if refills then u.c = 1 end end return wanted, table.concat(out, " ") end'''
-CRATE_CASES = [((True, '{"veteran",.1,1}', '{"ogryn",.3,0,true}', '{"cryptic",.2,.2}', '{"psyker",1,1}'), (True, 'ogryn veteran veteran cryptic')),      # the full team: frag, Veteran twice, Skitarius
-               ((True, '{"veteran",.1,1}', '{"ogryn",.3,1,true}', '{"cryptic",.2,.2}', '{"psyker",1,1}'), (True, 'veteran veteran cryptic ogryn')),      # the frag is still there
-               ((False, '{"veteran",.3,1}', '{"ogryn",.8,0,true}', '{"cryptic",.5,.2}', '{"psyker",1,1}'), (True, 'veteran veteran cryptic ogryn')),     # no Field Improvisation: no frag from a crate
-               ((True, '{"veteran",.7,1}', '{"ogryn",.8,0,true}', '{"cryptic",.5,.2}', '{"psyker",1,1}'), (False, 'ogryn veteran cryptic')),             # nobody needs it yet; one charge would be left behind
-               ((True, '{"veteran",.5,1}', '{"ogryn",.9,0,true}', '{"zealot",.9,1}', '{"psyker",1,1}'), (True, 'ogryn veteran veteran'))]                # the empty frag is reason enough
+CRATE = '''function(M, refills, hunch, huge, hold, coming, throws, had, ...) local P = {} for i, r in ipairs({ ... }) do P[i] = { build = { archetype = r[1] }, a = r[2], c = r[3], f = r[4], s = r[1] ~= "psyker" } end
+  local left, frag, charges, shoots = function(p) return p.a end, function(p) return p.f and true or false end, function(p) return p.c end, function(p) return p.s end
+  local why = M.crate_wanted(P, left, frag, charges, shoots, hunch, huge) local used, out, most = {}, {}, had and {} or M.crate_limits(P, frag, charges)
+  for _ = 1, M.CRATE_CHARGES do local u = M.crate_next(P, used, left, frag, charges, refills, hold, 0.4, coming, most) if not u then break end used[u] = (used[u] or 0) + 1 out[#out + 1] = u.build.archetype u.a = math.min(1, u.a + 0.4) if refills then u.c = (hold or coming or throws) and u.f and 0 or 1 end end return why or "no", table.concat(out, " ") end'''
+V, O, S, PSY = '{"veteran",%s,%s}', '{"ogryn",%s,%s,true}', '{"cryptic",%s,%s}', '{"psyker",1,1}'
+CRATE_CASES = [                                             # refills, hunch, huge, hold, team -> why it is put down, who takes in which order
+    ((True, False, False, False, V % (.1, 0), O % (.2, 0), S % (.2, 1), PSY), ('empty', 'ogryn veteran veteran cryptic')),        # everybody at a fifth, grenades gone
+    ((True, False, False, False, V % (.1, 1), O % (.2, 0), S % (.2, 0), PSY), ('no', 'ogryn veteran veteran cryptic')),           # the Veteran still has a grenade
+    ((True, False, False, False, V % (.1, 0), O % (.5, 0), S % (.2, 0), PSY), ('no', 'ogryn veteran veteran cryptic')),           # one of them has ammunition left
+    ((True, False, False, False, V % (.05, 1), O % (.6, 1), S % (.6, 1), PSY), ('no', 'veteran veteran cryptic ogryn')),          # nearly dry, but nothing is expected
+    ((True, True, False, True, V % (.05, 1), O % (.6, 1), S % (.1, 0), PSY), ('hunch', 'veteran veteran')),                       # nearly dry and something is coming: the others hold off
+    ((True, True, False, True, V % (.3, 1), O % (.6, 0), S % (.1, 0), PSY), ('no', 'ogryn ogryn ogryn veteran')),                 # something is coming, but there is ammunition
+    ((True, False, True, True, V % (.7, 1), O % (.6, 0), S % (.1, 0), PSY), ('huge', 'ogryn ogryn ogryn')),                       # a huge fight: the Ogryn three times, since he had none to begin with; the Veteran could not use a whole charge yet
+    ((True, False, True, True, V % (.3, 1), O % (.6, 1), S % (.1, 0), PSY), ('huge', 'veteran')),
+    ((False, False, False, False, V % (.1, 0), O % (.2, 0), S % (.2, 0), PSY), ('empty', 'veteran veteran cryptic ogryn')),       # no Field Improvisation: no frag from a crate
+    ((True, False, False, False, V % (.9, 1), O % (.9, 0), S % (1, 1), PSY, 'coming', 'had'), ('no', 'ogryn ogryn veteran')),     # he has thrown his frag and elites keep coming: one to throw, one just in case
+    ((True, False, False, False, V % (.9, 1), O % (.9, 0), S % (1, 1), PSY, 'coming'), ('no', 'ogryn ogryn ogryn veteran')),      # he had none to begin with: one more
+    ((True, False, False, False, V % (.9, 1), O % (.9, 0), S % (1, 1), PSY), ('no', 'ogryn veteran')),                            # nothing more is coming and he keeps what he got: one is enough
+    ((True, False, False, False, V % (.9, 1), O % (.9, 0), S % (1, 1), PSY, 'throws', 'had'), ('no', 'ogryn ogryn veteran')),     # nothing more is coming, he is out again and the Veteran has plenty: another one
+    ((True, False, False, False, V % (.45, 1), O % (.9, 0), S % (1, 1), PSY, 'throws'), ('no', 'ogryn veteran ogryn ogryn')),   # the Veteran is below half: first him, then the second one
+    ((True, False, False, False, V % (.9, 1), O % (.9, 0), S % (1, 0), PSY, 'throws', 'had'), ('no', 'ogryn ogryn veteran cryptic')),    # the same with a Skitarius who is out of charges: only the Veteran's ammunition holds the Ogryn back
+    ((True, False, False, False, V % (.05, 0), O % (.9, 0), S % (.5, 0), PSY, 'throws'), ('no', 'ogryn veteran veteran ogryn')),      # the Veteran is nearly dry: both of his first
+    ((True, True, False, False, O % (.05, 1), S % (.5, 1), PSY), ('hunch', 'cryptic ogryn ogryn'))]                               # no Veteran in the team
 def crate_cases(rt, M):
-    for (refills, *team), want in CRATE_CASES:
-        r = rt.eval(CRATE)(M, refills, *[rt.eval(x) for x in team]); yield tuple(r) == want, '%s wanted %s' % (tuple(r), want)
+    for (refills, hunch, huge, hold, *team), want in CRATE_CASES:
+        coming, throws, had = 'coming' in team, 'throws' in team, 'had' in team; r = rt.eval(CRATE)(M, refills, hunch, huge, hold, coming, throws, had, *[rt.eval(x) for x in team if x[0] == '{']); yield tuple(r) == want, '%s wanted %s' % (tuple(r), want)
+    for args, want in (((11, 0, 0, 0), False), ((12, 0, 0, 0), True), ((8, 1, 0, 0), True), ((7, 3, 0, 0), False), ((8, 0, 2, 3), True), ((8, 0, 2, 2), False), ((8, 0, 1, 4), False), ((7, 0, 3, 6), False)): yield bool(M.is_huge(*args)) == want, 'huge with %d elites, %d bosses, %d bombers throwing among %d specials: %s' % (*args, want)
+    for n, want in ((8, True), (7, False)): yield bool(M.keeps_coming(n)) == want, 'keeps coming with %d elites: %s' % (n, want)
 def t_crate():
-    """a crate filled everybody equally; it has four charges, and the Veteran and an Ogryn without a frag come first"""
+    """a crate filled everybody equally as soon as a gun ran low; it has four charges, a time to be put down and an order"""
     rt, g = arena()
-    for ok, info in crate_cases(rt, g.M): check('a crate goes to the Ogryn without a frag, the Veteran, the Skitarius', ok, info)
+    for ok, info in crate_cases(rt, g.M): check('a crate is put down and shared out as it should', ok, info)
+def t_crate_fight():
+    """the crate in a fight: twelve elites, the Veteran and the Ogryn take from it, the Skitarius waits until it is over"""
+    from h40 import community, builds
+    P = [p for m in community.havoc40(300) for p in m['players'] if builds.usable(p)]; find = lambda c, *t: next(p for p in P if p['class'] == c and set(t) <= set(p['build']['talents']) and 'staff' not in p['ranged'])
+    team = [find('veteran', 'veteran_better_deployables'), find('ogryn', 'ogryn_grenade_frag'), find('cryptic', 'cryptic_flamethrower')]; rt, g = arena([builds.from_community(p) for p in team]); rt.execute(STEP)
+    r = rt.eval('''function() local function give_all(u) local c = u.ud:write_component("slot_secondary") c.current_ammunition_reserve = c.max_ammunition_reserve u.ability:set_ability_charges("grenade_ability", u.ability:max_ability_charges("grenade_ability")) end local v, o, s = W.players[1], W.players[2], W.players[3] W.players[4].gone = true M.setup() STEP(1) local E12 = {} for i = 1, 12 do E12[i] = Managers.state.minion_spawn:spawn_minion("renegade_berzerker", Vector3(W.anchor.x + 22, i - 6, 0), Quaternion.identity(), 2, { optional_aggro_state = "aggroed" }) end
+      for i = 1, 3 do local u = W.players[i] u.co.share = 1 u.pos.x, u.pos.y, u.close = W.anchor.x, 0, 0 local c = u.ud:write_component("slot_secondary") c.current_ammunition_reserve = 0 u.ability:set_ability_charges("grenade_ability", 0) end
+      W.bag.ammo_cache_pocketable = 1 local n = 0 local function pass(secs) for i = 1, secs * 2 do W.t = W.t + 0.5 for k = 1, 3 do local u = W.players[k] u.pos.x, u.close, u.busy_until = W.anchor.x, 0, nil end M.crates(W.t) end end
+      pass(20) local a, b, c = v.stat.crate, o.stat.crate, s.stat.crate for i = 1, 12 do W.kill(E12[i]) end W.sweep() W.hunch_until = nil pass(2) local still = s.stat.crate pass(14) local waited = s.stat.crate
+      -- does the group see what is coming? thirty poxwalkers are not worth a second frag, nine ragers are
+      local real, seen = M.crate_next, nil M.crate_next = function(p, used, left, frag, ch, ref, hold, size, coming) seen = coming return real(p, used, left, frag, ch, ref, hold, size, coming) end
+      local function again(breed, n) for i = 1, #W.enemies do W.kill(W.enemies[i]) end W.sweep() for i = 1, n do Managers.state.minion_spawn:spawn_minion(breed, Vector3(W.anchor.x + 20, (i % 9) - 4, 0), Quaternion.identity(), 2, { optional_aggro_state = "aggroed" }) end
+        give_all(s) give_all(v) v.ud:write_component("slot_secondary").current_ammunition_reserve = 0 W.bag.ammo_cache_pocketable, W.crates, W.huge_since, W.huge_at = 0, { { x = W.anchor.x, left = 4, used = { [v] = 2 }, fight = false, next = 0 } }, nil, nil
+        local before = o.stat.crate for i = 1, 3 do o.ability:set_ability_charges("grenade_ability", 0) pass(3) end return seen, o.stat.crate - before end
+      local plain, n1 = again("chaos_poxwalker", 30) local elites, n2 = again("renegade_berzerker", 9) local shot, n3 = again("renegade_shocktrooper", 12) local quiet, n4 = again("renegade_gunner", 12) M.crate_next = real return a, b, c, still, waited, plain or shot or quiet, elites, math.max(n1, n2, n3, n4) end''')()
+    check('in a huge fight only the Veteran and the Ogryn take from it', r[0] == 2 and 1 <= r[1] <= 2 and r[2] == 0, str(r)); check('the Skitarius waits until it is over', r[3] == 0 and (r[4] == 1 or r[0] + r[1] == 4), str(r)); check('elites keep coming; poxwalkers, shotgunners and gunners who hold their fire do not count; two charges for an Ogryn who had a frag', r[5] is False and r[6] is True and r[7] == 2, str(r))
 def t_chordclaw():
     """the Chordclaw stayed in the pocket on a boss, and struck whatever stood nearest instead of the elite beside it"""
     from h40 import community, builds

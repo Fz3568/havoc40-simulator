@@ -24,6 +24,7 @@ A.SKILL = {
 	priority = { .70, .60, "p" },                            -- picks the most pressing target over the nearest one
 	reach = { 11, .22, "x" },                                -- metres over which attention fades: what is close comes first
 	ability_hold = { 22, -.9, "x" },                         -- seconds an ability lies ready before it comes to mind; real players sit on it for half a minute, good ones much less
+	foresee = { .70, .60, "p" },                             -- expects a huge fight before it is there
 	ability_delay = { 2.5, -.35, "x" }, ability_sense = { .7, .5, "p" }, blitz_every = { 11, -.25, "x" }, give_ground = { .6, .7, "p" }, push = { .6, .6, "p" }, position = { .62, .5, "p" } --[[ finds a wall or doorway to fight from ]], footwork = { .78, .55, "p" } --[[ share of full walking speed kept up while fighting ]], cover = { .55, .5, "p" }, look = { .55, .4, "p" },
 }
 A.COORD = {

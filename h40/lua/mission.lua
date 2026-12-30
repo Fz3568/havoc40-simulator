@@ -121,52 +121,135 @@ function M.claims(players, size, left)
 	if other and ov < 1 then return other end
 	return vet and vv < 1 and vet or nil
 end
--- an ammo crate: four charges, used up on the spot, since nobody walks back to one. Whose turn it is: an Ogryn whose big frag is gone, the
--- Veteran until full but at most twice, the Skitarius, then whoever is lowest
+-- An ammo crate: four charges, and nobody walks back to one. Whose turn it is: an Ogryn whose big frag is gone, the Veteran until full but at
+-- most twice, the Skitarius, then whoever is lowest. While a huge fight is on (hold) only the first two take from it: the Veteran once a
+-- whole charge fits, everybody else waits until it is over. The Ogryn comes back for a second one when he has thrown his frag and elites keep
+-- coming (M.keeps_coming): to throw it, or to have it just in case. With nothing on its way he still does unless the Veteran is below half
 M.CRATE_CHARGES = 4
-function M.crate_next(players, used, left, frag, charges, refills)
+function M.crate_next(players, used, left, frag, charges, refills, hold, size, coming, most)
+	most = most or {}
 	local function free(p, most) return not p.gone and (used[p] or 0) < most end
 	local function lacks(p) return refills and charges(p) < 1 end
 	local best, bv
-	for i = 1, #players do local p = players[i] if free(p, 1) and frag(p) and refills and charges(p) <= 0 then return p end end
-	for i = 1, #players do local p = players[i] if p.build.archetype == "veteran" and free(p, 2) and left(p) < 0.99 and (not bv or left(p) < bv) then best, bv = p, left(p) end end
-	if best then return best end
+	local function spare(o)
+		for i = 1, #players do
+			local p = players[i]
+			if p ~= o and not p.gone and p.build.archetype == "veteran" and left(p) < 0.5 then return false end
+		end
+		return true
+	end
+	for i = 1, #players do local p = players[i] if free(p, (hold or coming or spare(p)) and (most[p] or 2) or 1) and frag(p) and refills and charges(p) <= 0 then return p end end
+	local full = hold and 1.0001 - (size or 0.4) or 0.99
+	for i = 1, #players do local p = players[i] if p.build.archetype == "veteran" and free(p, 2) and left(p) < full and (not bv or left(p) < bv) then best, bv = p, left(p) end end
+	if best or hold then return best end
 	for i = 1, #players do local p = players[i] if p.build.archetype == "cryptic" and free(p, 1) and (left(p) < 0.9 or lacks(p)) then return p end end
 	for i = 1, #players do local p = players[i] if p.build.archetype ~= "veteran" and free(p, 2) and (left(p) < 0.9 or lacks(p)) and (not bv or left(p) < bv) then best, bv = p, left(p) end end
 	return best
 end
--- it is put down when the Veteran runs low, or the Ogryn has no frag left and the Veteran could do with some too; without a Veteran, when a gun runs low
-function M.crate_wanted(players, left, frag, charges)
-	local vet
-	for i = 1, #players do local p = players[i] if not p.gone and p.build.archetype == "veteran" then vet = min(vet or 1, left(p)) end end
+-- What a group calls huge at rank 40: an ordinary mixed horde of three waves brings 9 to 15 elites, so it takes a dozen at once, or eight and a boss
+-- Only elites who are a threat right now count: never shotgunners, gunners and reapers only while they fire; poxwalkers not at all. Two bombers
+-- throwing and one more special (spewers never count) make a large amount as bad as a huge one
+M.HUGE = { elites = 12, with_boss = 8, around = 40, over = 8, large = 8, bombers = 2 }
+function M.is_huge(elites, bosses, bombers, specials) return elites >= M.HUGE.elites or elites >= M.HUGE.large and (bosses > 0 or bombers >= M.HUGE.bombers and specials > bombers) end
+function M.keeps_coming(elites) return elites >= M.HUGE.large end      -- a boss alone is not enough: his horde has to be elites
+function M.threat(e, t)
+	local n = e.breed.name
+	if n:find("shocktrooper") then return false end
+	if n:find("gunner") then return t - (e.fired_at or -99) < 3 end
+	return true
+end
+-- how often an Ogryn may come back: twice, or three times if he had no frag to begin with
+function M.crate_limits(players, frag, charges) local most = {} for i = 1, #players do local p = players[i] if frag(p) and charges(p) <= 0 then most[p] = 3 end end return most end
+-- When it is put down: a huge fight is on ("huge"); the Veteran is nearly dry and expects one ("hunch"); or everybody is down to a fifth and
+-- the grenades are gone too, the Veteran's and the Ogryn's or the Skitarius' ("empty"). Without a Veteran the lowest gun stands in
+function M.crate_wanted(players, left, frag, charges, shoots, hunch, huge)
+	if huge then return "huge" end
+	local vet, vet_out, lowest, all_low, others, others_out = nil, false, 1, true, false, false
 	for i = 1, #players do
 		local p = players[i]
 		if not p.gone then
-			if left(p) < (p.role == "ranged" and not vet and 0.35 or 0.12) then return true end
-			if frag(p) and charges(p) <= 0 and vet and vet < 0.6 then return true end
+			local v = left(p)
+			if p.build.archetype == "veteran" then if not vet or v < vet then vet, vet_out = v, charges(p) <= 0 end
+			elseif frag(p) or p.build.archetype == "cryptic" then others = true if charges(p) <= 0 then others_out = true end end
+			if shoots(p) then lowest = min(lowest, v) if v > 0.2 then all_low = false end end
 		end
 	end
-	return vet ~= nil and vet < 0.35
+	if hunch and (vet or lowest) < 0.1 then return "hunch" end
+	if all_low and lowest <= 0.2 and (vet_out or not vet) and (others_out or not others) then return "empty" end
+	return nil
 end
 local function big_frag(p) return p.blitz ~= nil and p.blitz.name == "ogryn_grenade_frag" end
 local function charges_left(p) local n = p.blitz and p.ability:max_ability_charges("grenade_ability") or 0 return n > 0 and p.ability:remaining_ability_charges("grenade_ability") / n or 1 end
-local function open_crate()
-	local mod = Managers.state.difficulty.get_ammo_modifier and Managers.state.difficulty:get_ammo_modifier() or 1
+local function shoots(p) return (p.ud:read_component("slot_secondary").max_ammunition_reserve or 0) > 0 end
+local function use_crate(u, size, refills)
+	u.stat.crate = u.stat.crate + 1
+	give_ammo(u, size)
+	local n = u.blitz and u.ability:max_ability_charges("grenade_ability") or 0
+	if refills and n > 0 and not (u.talent:has_special_rule("disable_grenade_pickups") and not u.talent:has_special_rule("ammo_pickups_refills_grenades")) then u.ability:restore_ability_charge("grenade_ability", min(n, math.ceil(n * size))) end
+end
+-- What lies ahead and can be known: the next objective, a boss waiting along the way. Each is noticed or missed once, as good as the
+-- Veteran's nose (the best one's without a Veteran); now and then somebody expects a fight that never comes
+local function foresee(t)
+	local x, nose = W.anchor.x, nil
+	for i = 1, #W.players do local p = W.players[i] if not p.gone then if p.build.archetype == "veteran" then nose = p.sk.foresee break end nose = max(nose or 0, p.sk.foresee) end end
+	if not nose then return end
+	W.seen = W.seen or {}
+	local function ahead(key) if W.seen[key] == nil then W.seen[key] = random() < nose if W.seen[key] then W.hunch_until = t + 30 E.count("saw it coming") end end end
+	local a = W.arenas[W.next_arena]
+	if W.arena then if W.arena.index and W.arena.index <= #W.arena.events and W.seen[W.arena] then W.hunch_until = max(W.hunch_until or 0, t + 5) end
+	elseif a and a.x - x < 25 then ahead(a) end
+	local mp = Managers.state.pacing and Managers.state.pacing._monster_pacing
+	for _, m in ipairs(mp and mp._monsters or {}) do local d = (m.travel_distance or 1e9) - x if d > 0 and d < 30 then ahead(m) end end
+	if random() < (1 - nose) / 45 then W.hunch_until = max(W.hunch_until or 0, t + 20) E.count("false alarm") end      -- once in five minutes for the typical one
+end
+local function crates(t)                                      -- twice a second
+	W.crates = W.crates or {}
+	local x = W.anchor.x
+	local elites, bosses, bombers, specials = 0, 0, 0, 0
+	for i = 1, #W.enemies do
+		local e = W.enemies[i]
+		if HEALTH_ALIVE[e] and e.bb.perception.aggro_state == "aggroed" and abs(e.pos.x - x) < M.HUGE.around then
+			if e.state == "shoot" then e.fired_at = t end
+			if e.breed.tags.monster or e.kind == "captain" then bosses = bosses + 1
+			elseif e.breed.tags.elite then if M.threat(e, t) then elites = elites + 1 end
+			elseif e.breed.tags.special and e.kind ~= "spewer" and e.kind ~= "passive" then
+				specials = specials + 1
+				if e.kind == "grenadier" and t - (e.throw_end or -99) < 15 then bombers = bombers + 1 end
+			end
+		end
+	end
+	if M.is_huge(elites, bosses, bombers, specials) then W.huge_since, W.huge_at = W.huge_since or t, t elseif t - (W.huge_at or -99) > M.HUGE.over then W.huge_since = nil end
+	if floor(t * 20 + 0.5) % 40 < 10 then foresee(t) end                    -- every two seconds
+	local together = W.players[1].co.share + 0.2
+	local hunch = t < (W.hunch_until or 0)
+	-- the whole group has to see what it is up against: two seconds, and somebody who says so
+	local huge = W.huge_since and t - W.huge_since > 2 and random() < together * 0.5
+	local size = Managers.state.difficulty.get_ammo_modifier and Managers.state.difficulty:get_ammo_modifier() or 1
+	if (W.bag.ammo_cache_pocketable or 0) > 0 and #W.crates == 0 then
+		local why = M.crate_wanted(W.players, A.ammo_left, big_frag, charges_left, shoots, hunch, huge)
+		if why then
+			W.bag.ammo_cache_pocketable = W.bag.ammo_cache_pocketable - 1
+			W.crates[1] = { x = x, left = M.CRATE_CHARGES, used = {}, most = M.crate_limits(W.players, big_frag, charges_left), fight = why ~= "empty" or W.huge_since ~= nil, next = t + 1.5 }      -- whatever the reason, in a huge fight the others hold off
+			E.count("crate " .. why)
+		end
+	end
+	local c = W.crates[1]
+	if not c then return end
+	if abs(x - c.x) > 15 or c.left <= 0 then if c.left > 0 then E.count("crate charges left behind", c.left) end W.crates[1] = nil return end
+	if t < c.next then return end
+	c.fight = c.fight and (W.huge_since ~= nil or hunch)         -- over: the usual order is back
 	-- somebody's Field Improvisation makes the crate refill grenades, for everybody
 	local refills = false
 	for i = 1, #W.players do if not W.players[i].gone and W.players[i].buffs:has_keyword("improved_ammo_pickups") then refills = true end end
-	local used = {}
-	for _ = 1, M.CRATE_CHARGES do
-		local u = random() < W.players[1].co.share + 0.2 and M.crate_next(W.players, used, A.ammo_left, big_frag, charges_left, refills) or W.players[random(#W.players)]
-		if u and (u.gone or A.ammo_left(u) >= 0.99 and not (refills and charges_left(u) < 1)) then u = M.crate_next(W.players, used, A.ammo_left, big_frag, charges_left, refills) end
-		if not u then break end                                  -- what nobody can use stays behind
-		used[u] = (used[u] or 0) + 1
-		u.stat.crate = u.stat.crate + 1
-		give_ammo(u, mod)
-		local n = u.blitz and u.ability:max_ability_charges("grenade_ability") or 0
-		if refills and n > 0 and not (u.talent:has_special_rule("disable_grenade_pickups") and not u.talent:has_special_rule("ammo_pickups_refills_grenades")) then u.ability:restore_ability_charge("grenade_ability", min(n, math.ceil(n * mod))) end
-	end
+	local u
+	if random() < together then u = M.crate_next(W.players, c.used, A.ammo_left, big_frag, charges_left, refills, c.fight, size, M.keeps_coming(elites), c.most)
+	else u = W.players[random(#W.players)] if not (A.ammo_left(u) < 0.9 or refills and charges_left(u) < 1) then u = nil end end
+	c.next = t + 0.5
+	if not u or u.gone or u.downed or u.disabled or (u.busy_until or 0) > t or abs(u.pos.x - c.x) > 14 or c.fight and u.close > 1 then return end
+	c.used[u], c.left, c.next = (c.used[u] or 0) + 1, c.left - 1, t + 1
+	use_crate(u, size, refills)
 end
+M.crates, M.foresee = crates, foresee
 local function take(s)
 	local mod = Managers.state.difficulty.get_ammo_modifier and Managers.state.difficulty:get_ammo_modifier() or 1
 	if Clips[s.name] then
@@ -188,10 +271,6 @@ local function supplies(t, calm)
 		W.next_supply = W.next_supply + 1
 	end
 	if not calm then return end
-	if (W.bag.ammo_cache_pocketable or 0) > 0 and M.crate_wanted(W.players, A.ammo_left, big_frag, charges_left) then
-		W.bag.ammo_cache_pocketable = W.bag.ammo_cache_pocketable - 1
-		open_crate()
-	end
 	if (W.bag.medical_crate_pocketable or 0) > 0 then
 		local hurt = 0
 		for i = 1, #W.players do local u = W.players[i] if not u.gone and u.health:current_health_percent() < 0.6 then hurt = hurt + 1 end end
@@ -330,6 +409,7 @@ local function threat_at(x)
 end
 function M.setup()
 	W.bag, W.next_supply = {}, 1
+	W.crates, W.seen, W.hunch_until, W.huge_since, W.huge_at = {}, {}, nil, nil, nil
 	setup_supplies()
 	E.stats = {}
 end
@@ -355,7 +435,7 @@ function M.run(maxt, probe)
 		if near > 0 or threat < cfg.hold_threat then W.held_since = nil elseif not W.held_since then W.held_since = t end
 		if threat > 3 then combat_t = combat_t + dt end
 		M.help(dt, t, calm)
-		if tick % 10 == 0 then supplies(t, calm or threat < 16) end        -- nobody waits for total silence to patch up
+		if tick % 10 == 0 then supplies(t, calm or threat < 16) crates(t) end        -- nobody waits for total silence to patch up
 		if t >= coh_at then
 			coh_at = t + 0.25
 			W.coherency:update(EMPTY_TABLE, 0.25, t)
