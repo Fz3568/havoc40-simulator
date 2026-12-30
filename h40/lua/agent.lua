@@ -24,6 +24,7 @@ A.SKILL = {
 	priority = { .70, .60, "p" },                            -- picks the most pressing target over the nearest one
 	reach = { 11, .22, "x" },                                -- metres over which attention fades: what is close comes first
 	ability_hold = { 22, -.9, "x" },                         -- seconds an ability lies ready before it comes to mind; real players sit on it for half a minute, good ones much less
+	careful = { .72, .60, "p" },                             -- hangs back on the last health segment (A.frail); thought of anew every quarter of a minute
 	foresee = { .70, .60, "p" },                             -- expects a huge fight before it is there
 	ability_delay = { 2.5, -.35, "x" }, ability_sense = { .7, .5, "p" }, blitz_every = { 11, -.25, "x" }, give_ground = { .6, .7, "p" }, push = { .6, .6, "p" }, position = { .62, .5, "p" } --[[ finds a wall or doorway to fight from ]], footwork = { .78, .55, "p" } --[[ share of full walking speed kept up while fighting ]], cover = { .55, .5, "p" }, look = { .55, .4, "p" },
 }
@@ -434,7 +435,7 @@ local function decide(u, t)
 	local saves = felt < ammo
 	local hot = heat(u)
 	local mt = melee_target(u)
-	local locked = u.close >= 1 or u.nearest_d < 3.6
+	local locked = u.close >= 1 or u.nearest_d < (u.frail and 2.4 or 3.6)
 	-- somebody is being held: that comes first
 	local h = u.rescue_target
 	if h and HEALTH_ALIVE[h] then
@@ -483,7 +484,7 @@ local function decide(u, t)
 			local drawn = u.slot == "slot_secondary" and t < (u.swap_ok or 0) and u.close <= 3      -- just drawn: it is used before it goes away again
 			-- scarce ammunition is not spent on a plain horde by somebody who fights with a blade
 			local plain = cost > 0.01 and (u.role == "melee" or saves) and u.elites == 0 and felt < 0.6 and u.tough:current_toughness_percent() > 0.3
-			if drawn or u.caster or not plain and rv * scarce * (u.role == "ranged" and 1 or 0.8) > v * 1.15 then use(u, "slot_secondary", rr, mt or tgt, t) return end
+			if drawn or u.caster or not plain and rv * scarce * ((u.role == "ranged" or u.frail) and 1 or 0.8) > v * 1.15 then use(u, "slot_secondary", rr, mt or tgt, t) return end
 		end
 		if row and mt then
 			if u.slot == "slot_primary" and u.row and random() < sk.sloppy * 0.3 then return end
@@ -502,7 +503,7 @@ local function decide(u, t)
 		if row then use(u, "slot_secondary", row, u.nearest, t) return end
 	end
 	-- blade fighters draw the gun for what matters or while nothing is near, not for every rifleman
-	if tgt and u.role == "melee" and not u.caster and not (room > 1 and urgent) and u.slot ~= "slot_secondary" and (danger(tgt) < 5 and u.nearest_d < 11 or u.nearest_d < 5 and (u.crowd or 0) >= 3) then tgt = nil end
+	if tgt and u.role == "melee" and not u.frail and not u.caster and not (room > 1 and urgent) and u.slot ~= "slot_secondary" and (danger(tgt) < 5 and u.nearest_d < 11 or u.nearest_d < 5 and (u.crowd or 0) >= 3) then tgt = nil end
 	if tgt and u.role == "melee" and not u.caster and clip <= 0.05 and u.nearest_d < 11 then tgt = nil end      -- no reloading in the thick of it
 	if tgt and not u.in_cover then
 		local d = E.dist(u, tgt)
@@ -513,7 +514,7 @@ local function decide(u, t)
 		local w = danger(tgt)
 		-- ammunition is scarce at Havoc 40: common enemies are left for the blade unless the gun runs on heat or peril
 		local free = row and row.class.horde[4] <= 0.01
-		local worth = free or w >= 4 and ammo > 0.03 or w >= 2.5 and felt > 0.3 or u.role == "ranged" and felt > 0.35 or felt > 0.9
+		local worth = free or w >= 4 and ammo > 0.03 or w >= 2.5 and felt > 0.3 or (u.role == "ranged" or u.frail) and felt > 0.35 or felt > 0.9
 		-- flamers, purgatus and the like only reach a few metres
 		local short = row and row.class.special[1] < 0.2 * row.class.near_horde[1]
 		if row and v > 40 and worth and hot < (u.caster and 0.88 or 0.82) and d > 2.2 and (not short or d < 9) and not tgt.masked and W.visible_between(u.pos.x, tgt.pos.x) then use(u, "slot_secondary", row, tgt, t) return end
@@ -834,21 +835,41 @@ end
 ---------------------------------------------------------------- walking
 -- The guard stands in front: between the group and where most of them come from, near enough for the others to fight over his shoulder.
 A.AHEAD = 3.5
-local function post(u)                                       -- the guard's place, or nil for everybody else
-	if u.duty ~= "guard" or A.AHEAD <= 0 then return nil end
+-- With one health segment left the next knockdown is death. Those who can do their work from afar then stay behind the others until they are healed:
+-- never the closest one, gun or staff in hand, the blade only for what gets to them, and no running into a crowd to help while others can.
+A.BEHIND = 4
+local HANGS_BACK = { veteran = "any", psyker = "any", broker = "ranged" }      -- a Hive Scum only if he lives off his gun; the front line and Martyrdom fight on
+local function frail(u, t)
+	local who = HANGS_BACK[u.build.archetype]
+	local others = 0
+	for i = 1, #W.players do local p = W.players[i] if p ~= u and not (p.gone or p.downed or p.disabled) then others = others + 1 end end
+	if not who or who ~= "any" and u.role ~= who or u.health:max_wounds() < 2 or u.health:num_wounds() > 1 then
+		if u.frail_at then u.frail, u.frail_at, u.mid = nil, nil, nil end
+		return
+	end
+	if t >= (u.frail_at or 0) then u.frail_at, u.minds = t + 10 + 10 * random(), random() < u.sk.careful end
+	local now = u.minds and others > 0 or nil                -- the last one standing has nobody to stand behind
+	if now and not u.frail then E.count("hangs back") end
+	u.frail = now
+end
+A.frail = frail
+local function post(u)                                       -- the guard's place and that of somebody hanging back, or nil for everybody else
+	local ahead = u.frail and -A.BEHIND or u.duty == "guard" and A.AHEAD or 0
+	if ahead == 0 then return nil end
 	local n = u.lean or 0                                    -- weight of what is awake ahead of the group less what is behind it
 	if n > 1 then u.side = 1 elseif n < -2 then u.side = -1 elseif not u.side or (u.crowd or 0) == 0 then u.side = 1 end
 	local x, k = 0, 0                                        -- in front of the others where they are, not of where they are heading
 	for i = 1, #W.players do local p = W.players[i] if p ~= u and not (p.gone or p.downed) then x, k = x + p.pos.x, k + 1 end end
 	u.mid = k > 0 and x / k or W.anchor.x
-	return u.mid + A.AHEAD * u.side, sin(u.off_a) * u.co.spread * 0.4
+	return u.mid + ahead * u.side, sin(u.off_a) * u.co.spread * 0.4
 end
 A.post = post
 -- Real players never stand still: 3.3 m/s on average whether nobody or half a dozen enemies are at them, and 20 to 30 dodges a minute as soon as
 -- something is within 5 m, most of them not an answer to any one blow. speed, hold: share of walking speed in a melee and while holding a
 -- spot; hop: seconds between such dodges; near: how close the nearest one has to be; pull: metres from one's place before it draws one back.
 -- crowd: with this many within 9 m nobody walks up to them; they come by themselves, and one gives way before they are at arm's length.
-A.KITE = { speed = .9, hold = .6, hop = 3.4, near = 5, pull = 6, crowd = 4 }
+-- far: the same distance for somebody hanging back.
+A.KITE = { speed = .9, hold = .6, hop = 3.4, near = 5, far = 7, pull = 6, crowd = 4 }
 local function crowd_dir(u)                                  -- away from those around, the nearest counting most
 	local x, y = 0, 0
 	for i = 1, u.nnear do
@@ -860,12 +881,12 @@ local function crowd_dir(u)                                  -- away from those 
 	return x / l, y / l
 end
 local function hop(u, t)                                     -- a dodge just to stay out of reach
-	if (u.nearest_d or 99) > A.KITE.near or t < (u.hop_t or 0) or u.casting or u.using or u.in_cover or (u.big_at or 0) > t then return end
+	if (u.nearest_d or 99) > (u.frail and A.KITE.far or A.KITE.near) or t < (u.hop_t or 0) or u.casting or u.using or u.in_cover or (u.big_at or 0) > t then return end
 	u.hop_t = t + A.KITE.hop * (0.5 + random()) * exp(-0.2 * (u.z or 0))
 	local x, y = crowd_dir(u)
 	if x == 0 and y == 0 then return end
 	local s = random() < 0.5 and 1 or -1
-	local b = post(u) and 0.2 or 0.7
+	local b = u.frail and 1 or post(u) and 0.2 or 0.7
 	if PL.dodge(u, x * b - y * s * 0.8, y * b + x * s * 0.8) then E.count("free dodge") end
 end
 local SPEED = 4.0
@@ -879,7 +900,9 @@ local function step(u, tx, ty, speed, dt, stop)
 end
 local function move(u, t, dt)
 	u.mx, u.my = 0, 0
+	frail(u, t)
 	local px, py = post(u)
+	local holds = px and not u.frail                         -- the guard gives way less than the others
 	local v = SPEED * (u.buffs:stat_buffs().movement_speed or 1)
 	local run = v * 1.3
 	if u.cover_until then u.in_cover = t >= u.cover_from and t < u.cover_until and u.close == 0 if t >= u.cover_until or u.close > 0 then u.cover_until, u.in_cover = nil, nil end end
@@ -914,7 +937,7 @@ local function move(u, t, dt)
 			local lx, ly = -sin(u.arc_dir) * u.circle, cos(u.arc_dir) * u.circle
 			step(u, u.pos.x + lx * 5, u.pos.y + ly * 5, v * A.KITE.hold, dt)
 			hop(u, t)
-		elseif (u.nearest_d or 9) < ((u.slot == "slot_secondary" or (u.crowd or 0) >= A.KITE.crowd) and A.KITE.near or 3.6) then            -- never standing still in a melee: backing off and circling
+		elseif (u.nearest_d or 9) < (u.frail and A.KITE.far or (u.slot == "slot_secondary" or (u.crowd or 0) >= A.KITE.crowd) and A.KITE.near or 3.6) then            -- never standing still in a melee: backing off and circling
 			hop(u, t)
 			local bx, by = crowd_dir(u)
 			if t > (u.circle_t or 0) then u.circle_t, u.circle = t + 1.2 + 2 * random(), random() < 0.5 and 1 or -1 end
@@ -922,24 +945,24 @@ local function move(u, t, dt)
 			local hx, hy = (px or W.anchor.x) - u.pos.x, (py or 0) - u.pos.y              -- back towards the others once far out
 			local h = max(0.1, sqrt(hx * hx + hy * hy))
 			local pull = px and max(0, min(1.2, (h - 1.5) / 4)) or max(0, min(1.2, (h - A.KITE.pull) / 6))
-			local vx, vy = bx * (px and 0.3 or 0.8) + lx * 0.6 + hx / h * pull, by * (px and 0.3 or 0.8) + ly * 0.6 + hy / h * pull
+			local vx, vy = bx * (holds and 0.3 or 0.8) + lx * 0.6 + hx / h * pull, by * (holds and 0.3 or 0.8) + ly * 0.6 + hy / h * pull
 			step(u, u.pos.x + vx * 5, u.pos.y + vy * 5, v * A.KITE.speed * (0.8 + 0.25 * u.sk.footwork), dt)
-		elseif tg and HEALTH_ALIVE[tg] and u.slot == "slot_primary" and u.nearest_d > 2.3 and (u.nearest_d < 9) and (u.crowd or 0) < A.KITE.crowd and not u.in_cover then
+		elseif tg and HEALTH_ALIVE[tg] and not u.frail and u.slot == "slot_primary" and u.nearest_d > 2.3 and (u.nearest_d < 9) and (u.crowd or 0) < A.KITE.crowd and not u.in_cover then
 			local e = u.nearest
 			if u.tough:current_toughness_percent() > 0.2 or e.gun then step(u, e.pos.x, e.pos.y, v, dt, 1.9) end
 		end
 		-- somebody built for bosses walks over to one
-		if u.boss and HEALTH_ALIVE[u.boss] and u.boss_pull >= 1.5 and u.role == "melee" and u.boss_d > 2.6 and u.close <= 4 and tp > 0.2 and not W.anchor.fall_back then step(u, u.boss.pos.x, u.boss.pos.y, v, dt, 2.2) end
+		if u.boss and HEALTH_ALIVE[u.boss] and not u.frail and u.boss_pull >= 1.5 and u.role == "melee" and u.boss_d > 2.6 and u.close <= 4 and tp > 0.2 and not W.anchor.fall_back then step(u, u.boss.pos.x, u.boss.pos.y, v, dt, 2.2) end
 		-- shooters left standing are run down: melee fighters go all the way, the others to a sure distance
 		local hunting
-		if u.gunner and HEALTH_ALIVE[u.gunner] and (u.crowd or 0) <= 3 and u.close == 0 and not u.in_cover and not W.anchor.fall_back and u.health:current_health_percent() > 0.3 and u.tough:current_toughness_percent() > 0.35 then
+		if u.gunner and HEALTH_ALIVE[u.gunner] and not u.frail and (u.crowd or 0) <= 3 and u.close == 0 and not u.in_cover and not W.anchor.fall_back and u.health:current_health_percent() > 0.3 and u.tough:current_toughness_percent() > 0.35 then
 			local want = u.role == "ranged" and 9 or 1.9
 			if u.gunner_d > want and u.gunner_d < 34 then step(u, u.gunner.pos.x, u.gunner.pos.y, run, dt, want) sprint, hunting = true, true end
 		end
 		-- drift back to one's place in the group
 		local ax, ay = W.anchor.x + cos(u.off_a) * u.co.spread * (u.role == "ranged" and 1.1 or 1) - (u.role == "ranged" and 1.5 or 0), sin(u.off_a) * u.co.spread
 		if px then ax, ay = px, py end
-		if (u.duty == "guard" or u.duty == "boss") and u.co.roles > 0.05 and not W.anchor.fall_back then      -- next to whoever is pressed hardest; the boss hunter lends the guard a hand
+		if (u.duty == "guard" or u.duty == "boss") and not u.frail and u.co.roles > 0.05 and not W.anchor.fall_back then      -- next to whoever is pressed hardest; the boss hunter lends the guard a hand
 			local m, mc = nil, px and max(1.5, u.close) or 1.5      -- the guard leaves his post only for somebody worse off than he is
 			for i = 1, #W.players do local p = W.players[i] if p ~= u and not p.gone and p.close + (p.downed and 3 or 0) > mc and E.dist(u, p) < 16 then m, mc = p, p.close + (p.downed and 3 or 0) end end
 			if m then local r = u.co.roles * (u.duty == "guard" and 0.8 or 0.4) ax, ay = ax + (m.pos.x - ax) * r, ay + (m.pos.y - ay) * r end

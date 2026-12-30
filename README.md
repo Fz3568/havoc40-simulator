@@ -65,6 +65,11 @@ better players a little more often. Nobody walks up to four or more: they let th
 the others. In return an enemy that could strike does so about half the time, no longer a quarter, and playing together well does not
 lower that any more. That share is a first guess and still has to be fitted. New since the numbers below were taken.
 
+**Hanging back.** With one health segment left the next knockdown is death. A Veteran, a Psyker and a Hive Scum who lives off his gun then stay
+some 4 m behind the others (`A.BEHIND`) until a Medicae station or a syringe has given a segment back: gun or staff in hand, the blade only
+for what gets to them, dodging from 7 m on, and no running into a crowd to help while somebody else can. Good players remember it more often
+(`careful`). Everybody else fights on as before, and so does the last one standing. New since the numbers below were taken.
+
 **Ammunition is the Veteran's first.** Others take a pack only when it would not fit into the Veteran's reserve any more, also when both are
 low (`M.claims` in `mission.lua`). A group that plays together always keeps to that, an ordinary one seven times out of ten; otherwise
 whoever walks past takes it. Next to a Veteran everybody else saves: they act as if they had 25 points less left (`A.THRIFT`), except

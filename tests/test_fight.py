@@ -267,6 +267,18 @@ def t_kite():
       local speed, hops = way / (n * 0.1), (u.stat.dodges - d0) * 600 / n
       u.downed = false pack(6, 1) for i, e in ipairs(W.enemies) do e.pos.x, e.pos.y, e.speed = u.pos.x + 7.5, u.pos.y + i - 3, 0 end W.anchor.x = u.pos.x local d = E.dist(u, W.enemies[1]) u.hop_t = 1e9 STEP(1.5, true) return speed, hops, u.pos.x - W.anchor.x, n end""")()
     check('players keep moving in a crowd', r[0] > 2.6 and 10 <= r[1] <= 60 and r[3] == 60, '%.1f m/s, %.0f dodges a minute, %d steps' % (r[0], r[1], r[3])); check('nobody walks up to a pack', r[2] < 2.5, '%.1f m' % r[2])
+def t_hang_back():
+    """whoever had just been picked up went straight back into the thick of it and died: on the last segment Veterans and Psykers now stay behind the others"""
+    rt, g = arena(); rt.execute(STEP)
+    f = rt.eval("""function(hurt) for i = #W.enemies, 1, -1 do W.kill(W.enemies[i]) end W.sweep() W.anchor.x = 80 W.cfg.press = { melee = 0, elite = 0, ranged = 0 } local u
+      for i, p in ipairs(W.players) do p.gone, p.downed, p.frail_at, p.frail, p.mid = false, false, nil, nil, nil p.pos.x, p.pos.y = 80, i * 1.5 - 3 p.health:_set_permanent_damage(0) p.health:_set_damage(0) if p.build.archetype == "veteran" then u = p end end
+      u.sk.careful, u.role, u.policy = 1, "melee", { melee = u.policy.melee, ranged = {} } if hurt then u.health:remove_wounds(u.health:num_wounds() - 1) end
+      for i = 1, 2 do local e = Managers.state.minion_spawn:spawn_minion("chaos_ogryn_executor", Vector3(87, i * 2 - 3, 0), Quaternion.identity(), 2, { optional_aggro_state = "aggroed" }) e.speed = 0 e.health.health_depleted = function () return false end end
+      local ahead, n = 0, 0 for i = 1, 60 do STEP(0.1, true) for k, p in ipairs(W.players) do if p ~= u then p.pos.x, p.pos.y = 80, k * 1.5 - 3 end end if i > 30 then ahead, n = ahead + u.pos.x - 80, n + 1 end end
+      return ahead / n, u.frail and 1 or 0 end""")
+    a, b = f(True), f(False); check('on the last segment a Veteran stays behind the others', a[1] == 1 and a[0] < -2 and b[0] > 1, '%.1f m from them, healthy %.1f m' % (a[0], b[0])); check('a healed one goes back to his place', b[1] == 0)
+    r = rt.eval("""function() local o = {} for i, p in ipairs(W.players) do p.gone, p.downed, p.disabled = false, false, nil p.health:_set_permanent_damage(0) p.health:remove_wounds(p.health:num_wounds() - 1) p.sk.careful, p.frail_at = 1, nil A.frail(p, W.t) o[#o + 1] = p.build.archetype .. (p.frail and " yes" or " no") end for i, p in ipairs(W.players) do if p.build.archetype ~= "veteran" then p.gone = true end end for i, p in ipairs(W.players) do if p.build.archetype == "veteran" then A.frail(p, W.t) o[#o + 1] = "alone" .. (p.frail and " yes" or " no") end end return table.concat(o, ", ") end""")()
+    check('the front line does not hang back, nor the last one standing', 'veteran yes' in r and 'ogryn no' in r and 'alone no' in r, r)
 def t_openings():
     """playing together well does not make enemies strike less"""
     check('teamwork gives no discount on enemy strikes', sim.CFG['opening_coord'] == 0)

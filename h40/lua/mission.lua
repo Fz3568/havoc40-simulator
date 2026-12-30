@@ -305,6 +305,11 @@ local function finish(u, t)
 	u.using = nil
 	drop_help(u)
 end
+local function around(p)                                      -- enemies about somebody who needs help
+	local n = 0
+	for i = 1, #W.enemies do local e = W.enemies[i] if HEALTH_ALIVE[e] and e.kind ~= "passive" and E.dist(p, e) < 5 and e.bb.perception.aggro_state == "aggroed" then n = n + 1 end end
+	return max(0, n - 1)
+end
 function M.help(dt, t, calm)
 	for i = 1, #W.players do
 		local u = W.players[i]
@@ -346,6 +351,7 @@ function M.help(dt, t, calm)
 					if u.helping == p then helped = true end
 					if u ~= p and able(u) and not u.helping and not u.using then
 						local d = E.dist(u, p) + u.close * 2.5
+						if u.frail then d = d + 8 * around(p) end      -- on the last segment: into a crowd only if nobody else can
 						if p.downed and A.can_lift(u) then d = max(0, E.dist(u, p) - A.lift_reach(u)) end      -- the shout works from here, enemies or not
 						if d < bd then best, bd = u, d end
 						-- everyone who can see it shoots at what is holding a friend
