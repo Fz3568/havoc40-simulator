@@ -59,6 +59,12 @@ syringe does the same for one friend who is down or netted.
 **The front line gets hit more.** Ogryn, Sister, Arbites, Skitarius, Zealot and Hive Scum avoid fewer blows than a Veteran or Psyker of the
 same skill (`A.FRONT` in `agent.lua`): with equal chances for all they lost only half to two thirds of the health real ones lose.
 
+**Always on the move.** Nobody stands still in a fight (`A.KITE` in `agent.lua`): players walk at about 3 m/s whether one enemy is at them or
+six, and side-step more slowly while they hold a spot. With something within 5 m they dodge every few seconds just to stay out of reach,
+better players a little more often. Nobody walks up to four or more: they let them come and give way while killing them, the guard less than
+the others. In return an enemy that could strike does so about half the time, no longer a quarter, and playing together well does not
+lower that any more. That share is a first guess and still has to be fitted. New since the numbers below were taken.
+
 **Ammunition is the Veteran's first.** Others take a pack only when it would not fit into the Veteran's reserve any more, also when both are
 low (`M.claims` in `mission.lua`). A group that plays together always keeps to that, an ordinary one seven times out of ten; otherwise
 whoever walks past takes it. Next to a Veteran everybody else saves: they act as if they had 25 points less left (`A.THRIFT`), except
@@ -146,8 +152,9 @@ with `all_damage` (added when the data is loaded).
 - **The coordination dial is an assumption.** Nothing in the data says how good real groups at +2 are. Team roles alone made no
   measurable difference (45 missions: 81% against 83% of the map).
 - Simulated teams differ less in how fast they kill than real ones do (spread 0.21 against 0.30).
-- `press` is low (0.2: an enemy with a chance to strike takes one in five). It stands for everything the corridor leaves out: doors, ledges,
-  detours, crowding, target changes. Builds that live off specific terrain or positions cannot be judged.
+- `press` is below 1 (0.5: an enemy with a chance to strike takes every second one). It stands for everything the corridor leaves out: doors,
+  ledges, detours, crowding, target changes. Enemies can also stand inside each other, so more of them get close than in the game.
+  Builds that live off specific terrain or positions cannot be judged.
 - Not simulated: barrels and other hazards, stims other than corruption, the Sister's buff-drone pulses, friendly blocking of shots, dashes
   (Chordclaw, syringe and charges strike without the leap).
 - Objective timing is assumed (`missions.py`, `ARENAS`).

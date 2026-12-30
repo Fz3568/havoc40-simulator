@@ -258,6 +258,18 @@ def t_sniper_gun():
       local a, b = FOE("renegade_netgunner", 13, 0), FOE("chaos_newly_infected", 2, 0) a.speed, b.speed = 0, 0 u.duty, u.co.roles, u.sk.priority = "sniper", roles, 1 STEP(0.5)
       for i = 1, 20 do u.pos.x, u.pos.y = 60, 0 STEP(0.1, true) n = n + 1 if u.target == a and u.slot == "slot_secondary" then gun = gun + 1 end if not HEALTH_ALIVE[a] then break end end return gun / n end""")
     a, b = f(.62), f(.1); check('a drilled Veteran shoots on with somebody at him', a > 0.3 and a > b + 0.2, '%.2f against %.2f' % (a, b))
+def t_kite():
+    """players stood still in a crowd: now they keep moving, dodge as often as real ones, and do not walk up to a pack"""
+    rt, g = arena(); rt.execute(STEP)
+    r = rt.eval("""function() W.anchor.x = 80 W.cfg.press = { melee = 0, elite = 0 } local u = W.players[1] for i = 2, #W.players do W.players[i].gone = true end u.pos.x, u.pos.y, u.arc = 80, 0, nil
+      local function pack(n, d) for i = #W.enemies, 1, -1 do W.kill(W.enemies[i]) end W.sweep() for i = 1, n do local a = i * 6.28 / n local e = Managers.state.minion_spawn:spawn_minion("chaos_ogryn_executor", Vector3(u.pos.x + d * math.cos(a), u.pos.y + d * math.sin(a), 0), Quaternion.identity(), 2, { optional_aggro_state = "aggroed" }) e.speed = 3 end end
+      pack(6, 4) local way, n, d0 = 0, 0, u.stat.dodges for i = 1, 60 do u.health:_set_damage(0) u.health:_set_permanent_damage(0) local x, y = u.pos.x, u.pos.y STEP(0.1, true) if u.downed or u.gone or u.disabled then break end way, n = way + math.sqrt((u.pos.x - x) ^ 2 + (u.pos.y - y) ^ 2), n + 1 end
+      local speed, hops = way / (n * 0.1), (u.stat.dodges - d0) * 600 / n
+      u.downed = false pack(6, 1) for i, e in ipairs(W.enemies) do e.pos.x, e.pos.y, e.speed = u.pos.x + 7.5, u.pos.y + i - 3, 0 end W.anchor.x = u.pos.x local d = E.dist(u, W.enemies[1]) u.hop_t = 1e9 STEP(1.5, true) return speed, hops, u.pos.x - W.anchor.x, n end""")()
+    check('players keep moving in a crowd', r[0] > 2.6 and 10 <= r[1] <= 60 and r[3] == 60, '%.1f m/s, %.0f dodges a minute, %d steps' % (r[0], r[1], r[3])); check('nobody walks up to a pack', r[2] < 2.5, '%.1f m' % r[2])
+def t_openings():
+    """playing together well does not make enemies strike less"""
+    check('teamwork gives no discount on enemy strikes', sim.CFG['opening_coord'] == 0)
 def t_bypass():
     """the rule for packs a group walks past looked for the wrong label, so every pack on the map was fought"""
     j = calib.jobs(4, 11)[1]; r = sim.run(sim.new(), j['team'], j['order'], j['seed'], maxt=240.); check('some packs off the path are left alone', r['skipped'] > 2, '%d enemies' % r['skipped'])

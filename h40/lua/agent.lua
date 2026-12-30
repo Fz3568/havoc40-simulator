@@ -844,6 +844,30 @@ local function post(u)                                       -- the guard's plac
 	return u.mid + A.AHEAD * u.side, sin(u.off_a) * u.co.spread * 0.4
 end
 A.post = post
+-- Real players never stand still: 3.3 m/s on average whether nobody or half a dozen enemies are at them, and 20 to 30 dodges a minute as soon as
+-- something is within 5 m, most of them not an answer to any one blow. speed, hold: share of walking speed in a melee and while holding a
+-- spot; hop: seconds between such dodges; near: how close the nearest one has to be; pull: metres from one's place before it draws one back.
+-- crowd: with this many within 9 m nobody walks up to them; they come by themselves, and one gives way before they are at arm's length.
+A.KITE = { speed = .9, hold = .6, hop = 3.4, near = 5, pull = 6, crowd = 4 }
+local function crowd_dir(u)                                  -- away from those around, the nearest counting most
+	local x, y = 0, 0
+	for i = 1, u.nnear do
+		local e = u.near[i]
+		if HEALTH_ALIVE[e] then local dx, dy = u.pos.x - e.pos.x, u.pos.y - e.pos.y local d2 = max(0.5, dx * dx + dy * dy) x, y = x + dx / d2, y + dy / d2 end
+	end
+	local l = sqrt(x * x + y * y)
+	if l < 1e-3 then return 0, 0 end
+	return x / l, y / l
+end
+local function hop(u, t)                                     -- a dodge just to stay out of reach
+	if (u.nearest_d or 99) > A.KITE.near or t < (u.hop_t or 0) or u.casting or u.using or u.in_cover or (u.big_at or 0) > t then return end
+	u.hop_t = t + A.KITE.hop * (0.5 + random()) * exp(-0.2 * (u.z or 0))
+	local x, y = crowd_dir(u)
+	if x == 0 and y == 0 then return end
+	local s = random() < 0.5 and 1 or -1
+	local b = post(u) and 0.2 or 0.7
+	if PL.dodge(u, x * b - y * s * 0.8, y * b + x * s * 0.8) then E.count("free dodge") end
+end
 local SPEED = 4.0
 local SPRINT_COST = 1.0                                     -- stamina a second, the usual weapon value
 local function step(u, tx, ty, speed, dt, stop)
@@ -888,18 +912,19 @@ local function move(u, t, dt)
 		elseif u.close >= 1 and u.arc and u.arc < 3 then                     -- holding a spot: only side steps
 			if t > (u.circle_t or 0) then u.circle_t, u.circle = t + 0.6 + random(), random() < 0.5 and 1 or -1 end
 			local lx, ly = -sin(u.arc_dir) * u.circle, cos(u.arc_dir) * u.circle
-			step(u, u.pos.x + lx * 5, u.pos.y + ly * 5, v * 0.3 * u.sk.footwork, dt)
-		elseif u.close >= 1 and (u.nearest_d or 9) < 3.6 then            -- never standing still in a melee: backing off and circling
-			local d = max(0.1, sqrt(u.cx * u.cx + u.cy * u.cy))
-			local bx, by = -u.cx / d, -u.cy / d
+			step(u, u.pos.x + lx * 5, u.pos.y + ly * 5, v * A.KITE.hold, dt)
+			hop(u, t)
+		elseif (u.nearest_d or 9) < ((u.slot == "slot_secondary" or (u.crowd or 0) >= A.KITE.crowd) and A.KITE.near or 3.6) then            -- never standing still in a melee: backing off and circling
+			hop(u, t)
+			local bx, by = crowd_dir(u)
 			if t > (u.circle_t or 0) then u.circle_t, u.circle = t + 1.2 + 2 * random(), random() < 0.5 and 1 or -1 end
 			local lx, ly = -by * u.circle, bx * u.circle
 			local hx, hy = (px or W.anchor.x) - u.pos.x, (py or 0) - u.pos.y              -- back towards the others once far out
 			local h = max(0.1, sqrt(hx * hx + hy * hy))
-			local pull = px and max(0, min(1.2, (h - 1.5) / 4)) or max(0, min(1.2, (h - 5) / 6))
+			local pull = px and max(0, min(1.2, (h - 1.5) / 4)) or max(0, min(1.2, (h - A.KITE.pull) / 6))
 			local vx, vy = bx * (px and 0.3 or 0.8) + lx * 0.6 + hx / h * pull, by * (px and 0.3 or 0.8) + ly * 0.6 + hy / h * pull
-			step(u, u.pos.x + vx * 5, u.pos.y + vy * 5, v * u.sk.footwork * (u.close >= 3 and 1 or 0.7), dt)
-		elseif tg and HEALTH_ALIVE[tg] and u.slot == "slot_primary" and u.nearest_d > 2.3 and (u.nearest_d < 9) and not u.in_cover then
+			step(u, u.pos.x + vx * 5, u.pos.y + vy * 5, v * A.KITE.speed * (0.8 + 0.25 * u.sk.footwork), dt)
+		elseif tg and HEALTH_ALIVE[tg] and u.slot == "slot_primary" and u.nearest_d > 2.3 and (u.nearest_d < 9) and (u.crowd or 0) < A.KITE.crowd and not u.in_cover then
 			local e = u.nearest
 			if u.tough:current_toughness_percent() > 0.2 or e.gun then step(u, e.pos.x, e.pos.y, v, dt, 1.9) end
 		end
