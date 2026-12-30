@@ -120,6 +120,9 @@ def every(part, of=4):
     for a in list(idle):                                     # some only come out in trouble: one more, longer try
         p = next(p for p in team if p.get('ability') == a); b = [dict(builds.from_community(p), skill=1.5) for _ in range(4)]; r = sim.run(sim.new(), b, calib.jobs(2, 9)[1]['order'], 77, maxt=300.)
         if any(q['abilities'] for q in r['players']): idle.remove(a)
+    for a in list(dud):                                      # one use can come to nothing (the target died meanwhile): four of them, longer
+        p = next(p for p in team if p.get('blitz') == a); b = [dict(builds.from_community(p), skill=1.5) for _ in range(4)]; r = sim.run(sim.new(), b, j['order'], j['seed'] + 1, maxt=170.)
+        if sum(q['blitz_spent'] for q in r['players']) * 2 > sum(q['blitzes'] for q in r['players']): dud.remove(a)
     check('every ability goes off at least once', not idle, 'never: %s' % idle)
     check('a blitz that is used costs a charge', not dud, 'used for nothing: %s' % dud)
 def t_every1(): every(0)
