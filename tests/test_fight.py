@@ -242,6 +242,22 @@ def t_syringe():
 def t_front():
     """an Ogryn avoids fewer blows than a Veteran of the same skill"""
     rt, g = arena(); f = rt.eval('A.FRONT'); check('the front line gets hit more', f['ogryn'] > f['cryptic'] > 0 and f['veteran'] is None and f['psyker'] is None)
+def t_guard():
+    """the guard stood behind everybody: now he is in front of the others, on the side most of them come from"""
+    rt, g = arena(); rt.execute(STEP)
+    r = rt.eval("""function() local out = {} W.anchor.x = 80 for side = 1, -1, -2 do
+      for i = #W.enemies, 1, -1 do W.kill(W.enemies[i]) end W.sweep()
+      for i, p in ipairs(W.players) do p.pos.x, p.pos.y = 77, i * 1.5 - 4 p.side = nil end STEP(0.2, true)
+      for i = 1, 8 do local e = Managers.state.minion_spawn:spawn_minion("chaos_ogryn_executor", Vector3(77 + side * 20, i - 4, 0), Quaternion.identity(), 2, { optional_aggro_state = "aggroed" }) e.speed = 0 end
+      STEP(2.5, true) local u, x, n = nil, 0, 0 for _, p in ipairs(W.players) do if p.duty == "guard" then u = p else x, n = x + p.pos.x, n + 1 end end out[#out + 1] = u and (u.pos.x - x / n) * side or -99 end return out[1], out[2] end""")()
+    check('the guard stands in front, whichever side they come from', r[0] > 1 and r[1] > 1, str(r))
+def t_sniper_gun():
+    """with one groaner at him the Veteran of a drilled group still shoots the trapper; in an ordinary group he draws the blade"""
+    rt, g = arena(shouter()); rt.execute(STEP)
+    f = rt.eval("""function(roles) for i = #W.enemies, 1, -1 do W.kill(W.enemies[i]) end W.sweep() local u, gun, n = W.players[1], 0, 0
+      local a, b = FOE("renegade_netgunner", 13, 0), FOE("chaos_newly_infected", 2, 0) a.speed, b.speed = 0, 0 u.duty, u.co.roles, u.sk.priority = "sniper", roles, 1 STEP(0.5)
+      for i = 1, 20 do u.pos.x, u.pos.y = 60, 0 STEP(0.1, true) n = n + 1 if u.target == a and u.slot == "slot_secondary" then gun = gun + 1 end if not HEALTH_ALIVE[a] then break end end return gun / n end""")
+    a, b = f(.62), f(.1); check('a drilled Veteran shoots on with somebody at him', a > 0.3 and a > b + 0.2, '%.2f against %.2f' % (a, b))
 def t_bypass():
     """the rule for packs a group walks past looked for the wrong label, so every pack on the map was fought"""
     j = calib.jobs(4, 11)[1]; r = sim.run(sim.new(), j['team'], j['order'], j['seed'], maxt=240.); check('some packs off the path are left alone', r['skipped'] > 2, '%d enemies' % r['skipped'])

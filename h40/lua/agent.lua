@@ -287,6 +287,7 @@ local function look(u, t)                                     -- one pass over t
 	local gd, crowd = 1e9, 0
 	local boss, bd = nil, 18
 	local sb, sbs = nil, 0                                   -- best sleeping target, for opening a fight
+	local lean = 0
 	for i = 1, #W.enemies do
 		local e = W.enemies[i]
 		if HEALTH_ALIVE[e] and e.kind ~= "passive" then
@@ -295,6 +296,7 @@ local function look(u, t)                                     -- one pass over t
 			if d2 < 2500 then
 				local d = sqrt(d2)
 				local awake = e.bb.perception.aggro_state == "aggroed"
+				if awake and abs(e.pos.x - (u.mid or W.anchor.x)) < 25 then lean = lean + (e.pos.x > (u.mid or W.anchor.x) and 1 or -1) * (e.breed.challenge_rating or 1) end
 				local seen = d < 7 or not e.masked and W.visible_between(px, e.pos.x) and (awake or abs(e.pos.y) <= 6 or abs(dx) <= 9)
 				if awake and (e.gun or e.kind == "flamer" or e.kind == "grenadier" or e.kind == "netgunner") and d < 40 and d < gd then gunner, gd = e, d end
 				if awake and not e.gun and d < 9 and not e.breed.tags.special then crowd = crowd + 1 end
@@ -333,7 +335,7 @@ local function look(u, t)                                     -- one pass over t
 		if not W.opening_t or t - W.opening_t > 12 then W.opening_t = t + 0.6 + random() end
 		if t >= W.opening_t then best, bs, pack, elites = sb, sbs, pack + asleep, elites end
 	end
-	u.boss, u.boss_d = boss, bd
+	u.boss, u.boss_d, u.lean = boss, bd, lean
 	u.asleep, u.hazard, u.gunner, u.gunner_d, u.crowd = asleep, hazard, gunner, gd, crowd
 	for i = n + 1, u.nnear do near[i] = nil end
 	u.nnear, u.close, u.press = n, close, press
@@ -441,11 +443,21 @@ local function decide(u, t)
 		if ammo > 0.02 and hot < 0.95 then for k in pairs(mix) do mix[k] = nil end mix.special = 1 local row = best_row(u, "ranged", mix) if row then use(u, "slot_secondary", row, h, t) return end end
 	end
 	if u.reloading and not locked then return end
+	-- the sniper of a drilled group loads as soon as there is a little room, not only once all is quiet
+	if u.duty == "sniper" and u.co.roles > 0.25 and not u.caster and clip <= 0.12 and ammo > 0.03 and u.close <= 1 and u.nearest_d > 2 and not u.in_cover then
+		if u.reloading then return end
+		if u.slot ~= "slot_secondary" then P.wield(u, "slot_secondary", t) u.row = nil end
+		u.want_reload = true
+		return
+	end
 	if not u.nearest and u.best and (clip < 0.4 or hot > 0.6) then u.best = nil end      -- not with an empty gun
 	local tgt = u.best
-	if tgt and random() > sk.priority then tgt = u.nearest end
-	local far = tgt and not u.old_targets and E.dist(u, tgt) > 14 and (u.close >= 2 or u.marksman < 0.6 and (u.close >= 1 or u.nearest_d < 5))      -- with somebody at one's throat, what is far away waits
-	local urgent = tgt and not far and (danger(tgt) >= 5 and u.nearest_d > 2.4 and u.close <= 2 or tgt.kind == "bomber" and u.close <= 1)
+	-- the sniper of a drilled group shoots what is his with more of them around him, and sees it through: the others keep the crowd off
+	local his = tgt and u.duty == "sniper" and not u.caster and SNIPERS[tgt.breed.name] or false
+	local room = his and 1 + floor(3 * u.co.roles + 0.3) or 1
+	if tgt and random() > sk.priority and not (room > 1 and u.target == tgt and u.slot == "slot_secondary") then tgt = u.nearest his, room = false, 1 end
+	local far = tgt and not u.old_targets and E.dist(u, tgt) > 14 and (u.close > room or room == 1 and u.marksman < 0.6 and (u.close >= 1 or u.nearest_d < 5))      -- with somebody at one's throat, what is far away waits
+	local urgent = tgt and not far and (danger(tgt) >= 5 and u.nearest_d > (room > 1 and 1.5 or 2.4) and u.close <= max(2, room) or tgt.kind == "bomber" and u.close <= 1)
 	-- a staff's owner who runs hot lets the peril out and goes on casting; drawing a sword is for the very worst
 	if u.caster and hot > 0.8 and u.close <= 4 and not u.reloading then
 		if u.slot ~= "slot_secondary" then P.wield(u, "slot_secondary", t) u.row = nil end
@@ -460,7 +472,7 @@ local function decide(u, t)
 		local short = row and row.class.special[1] < 0.35 * row.class.near_horde[1]
 		if row and u.boss_d < (short and 8 or 18) and not u.boss.masked and W.visible_between(u.pos.x, u.boss.pos.x) then use(u, "slot_secondary", row, u.boss, t) return end
 	end
-	if locked and not (urgent and u.close <= 1) then
+	if locked and not (urgent and u.close <= room) then
 		local m = mix_near(u)
 		local row, v = best_row(u, "melee", m, true)
 		local rr, rv = best_row(u, "ranged", m, true)
@@ -490,7 +502,7 @@ local function decide(u, t)
 		if row then use(u, "slot_secondary", row, u.nearest, t) return end
 	end
 	-- blade fighters draw the gun for what matters or while nothing is near, not for every rifleman
-	if tgt and u.role == "melee" and not u.caster and u.slot ~= "slot_secondary" and (danger(tgt) < 5 and u.nearest_d < 11 or u.nearest_d < 5 and (u.crowd or 0) >= 3) then tgt = nil end
+	if tgt and u.role == "melee" and not u.caster and not (room > 1 and urgent) and u.slot ~= "slot_secondary" and (danger(tgt) < 5 and u.nearest_d < 11 or u.nearest_d < 5 and (u.crowd or 0) >= 3) then tgt = nil end
 	if tgt and u.role == "melee" and not u.caster and clip <= 0.05 and u.nearest_d < 11 then tgt = nil end      -- no reloading in the thick of it
 	if tgt and not u.in_cover then
 		local d = E.dist(u, tgt)
@@ -820,6 +832,18 @@ function A.cluster(u)                                         -- the enemy with 
 end
 
 ---------------------------------------------------------------- walking
+-- The guard stands in front: between the group and where most of them come from, near enough for the others to fight over his shoulder.
+A.AHEAD = 3.5
+local function post(u)                                       -- the guard's place, or nil for everybody else
+	if u.duty ~= "guard" or A.AHEAD <= 0 then return nil end
+	local n = u.lean or 0                                    -- weight of what is awake ahead of the group less what is behind it
+	if n > 1 then u.side = 1 elseif n < -2 then u.side = -1 elseif not u.side or (u.crowd or 0) == 0 then u.side = 1 end
+	local x, k = 0, 0                                        -- in front of the others where they are, not of where they are heading
+	for i = 1, #W.players do local p = W.players[i] if p ~= u and not (p.gone or p.downed) then x, k = x + p.pos.x, k + 1 end end
+	u.mid = k > 0 and x / k or W.anchor.x
+	return u.mid + A.AHEAD * u.side, sin(u.off_a) * u.co.spread * 0.4
+end
+A.post = post
 local SPEED = 4.0
 local SPRINT_COST = 1.0                                     -- stamina a second, the usual weapon value
 local function step(u, tx, ty, speed, dt, stop)
@@ -831,6 +855,7 @@ local function step(u, tx, ty, speed, dt, stop)
 end
 local function move(u, t, dt)
 	u.mx, u.my = 0, 0
+	local px, py = post(u)
 	local v = SPEED * (u.buffs:stat_buffs().movement_speed or 1)
 	local run = v * 1.3
 	if u.cover_until then u.in_cover = t >= u.cover_from and t < u.cover_until and u.close == 0 if t >= u.cover_until or u.close > 0 then u.cover_until, u.in_cover = nil, nil end end
@@ -869,10 +894,10 @@ local function move(u, t, dt)
 			local bx, by = -u.cx / d, -u.cy / d
 			if t > (u.circle_t or 0) then u.circle_t, u.circle = t + 1.2 + 2 * random(), random() < 0.5 and 1 or -1 end
 			local lx, ly = -by * u.circle, bx * u.circle
-			local hx, hy = W.anchor.x - u.pos.x, -u.pos.y              -- back towards the others once far out
+			local hx, hy = (px or W.anchor.x) - u.pos.x, (py or 0) - u.pos.y              -- back towards the others once far out
 			local h = max(0.1, sqrt(hx * hx + hy * hy))
-			local pull = max(0, min(1.2, (h - 5) / 6))
-			local vx, vy = bx * 0.8 + lx * 0.6 + hx / h * pull, by * 0.8 + ly * 0.6 + hy / h * pull
+			local pull = px and max(0, min(1.2, (h - 1.5) / 4)) or max(0, min(1.2, (h - 5) / 6))
+			local vx, vy = bx * (px and 0.3 or 0.8) + lx * 0.6 + hx / h * pull, by * (px and 0.3 or 0.8) + ly * 0.6 + hy / h * pull
 			step(u, u.pos.x + vx * 5, u.pos.y + vy * 5, v * u.sk.footwork * (u.close >= 3 and 1 or 0.7), dt)
 		elseif tg and HEALTH_ALIVE[tg] and u.slot == "slot_primary" and u.nearest_d > 2.3 and (u.nearest_d < 9) and not u.in_cover then
 			local e = u.nearest
@@ -888,17 +913,18 @@ local function move(u, t, dt)
 		end
 		-- drift back to one's place in the group
 		local ax, ay = W.anchor.x + cos(u.off_a) * u.co.spread * (u.role == "ranged" and 1.1 or 1) - (u.role == "ranged" and 1.5 or 0), sin(u.off_a) * u.co.spread
+		if px then ax, ay = px, py end
 		if (u.duty == "guard" or u.duty == "boss") and u.co.roles > 0.05 and not W.anchor.fall_back then      -- next to whoever is pressed hardest; the boss hunter lends the guard a hand
-			local m, mc = nil, 1.5
+			local m, mc = nil, px and max(1.5, u.close) or 1.5      -- the guard leaves his post only for somebody worse off than he is
 			for i = 1, #W.players do local p = W.players[i] if p ~= u and not p.gone and p.close + (p.downed and 3 or 0) > mc and E.dist(u, p) < 16 then m, mc = p, p.close + (p.downed and 3 or 0) end end
 			if m then local r = u.co.roles * (u.duty == "guard" and 0.8 or 0.4) ax, ay = ax + (m.pos.x - ax) * r, ay + (m.pos.y - ay) * r end
 		end
 		local dx, dy = ax - u.pos.x, ay - u.pos.y
 		local d = sqrt(dx * dx + dy * dy)
 		if d > 1.2 and not (hunting and d < 22) then
-			local w = u.close > 0 and (d > 7 and 0.6 or 0) or u.nearest_d < 6 and 0.5 or 1
+			local w = u.close > 0 and (d > (px and 2.5 or 7) and 0.6 or 0) or u.nearest_d < 6 and 0.5 or 1
 			if d > 12 or W.anchor.fall_back and d > 5 then w = 1.25 end
-			step(u, ax, ay, v * w * min(1, d / 3), dt)
+			if px and u.nearest_d > 8 then step(u, ax, ay, run * min(1, d / 2), dt) else step(u, ax, ay, v * w * min(1, d / 3), dt) end
 		end
 	end
 	if u.cs.state_name == "walking" and (u.busy_until or 0) <= t then

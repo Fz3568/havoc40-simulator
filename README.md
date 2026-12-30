@@ -46,9 +46,9 @@ common in well drilled ones.
 
 | role | who | what changes |
 |---|---|---|
-| sniper | Veteran | trappers, snipers, grenadiers and flamers before anything else, then gunners, reapers and hounds; mutants and bursters less; a burster only when its blast (6 m) hits no team-mate. The others leave the first four to him unless they are within 9 m |
+| sniper | Veteran | trappers, snipers, grenadiers and flamers before anything else, then gunners, reapers and hounds; mutants and bursters less; a burster only when its blast (6 m) hits no team-mate. The others leave the first four to him unless they are within 9 m. In a drilled group he goes on shooting those four with up to three enemies at him and reloads as soon as there is a little room; in an ordinary one he draws the blade |
 | horde | Psyker | thins the crowd: groaners and light gunmen before elites |
-| guard | Ogryn | staggers and pushes more, taunts for the others too, stands by whoever is pressed hardest |
+| guard | Ogryn | stands a few metres in front of the others, on the side most enemies come from (`A.AHEAD`, in every group); staggers and pushes more, taunts for the others too, stands by whoever is pressed hardest |
 | boss | the fourth | monsters and captains first, helps the guard, quicker to help the others up |
 
 **Getting up again.** What a well drilled group does better is less avoiding blows than getting people back on their feet: it reacts sooner,
