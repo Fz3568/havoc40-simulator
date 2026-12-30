@@ -17,15 +17,15 @@ def load(ref):
     if ref.startswith('mine'): b = builds.from_log(ref.partition(':')[2] or None); b['name'] = ref; return b
     raise SystemExit('unknown build ' + ref)
 def jobs(B, n, seed=1, skill=0., team_skill=0., coordination=0., mates=None, faction=None, mutators=None, maxt=3600., cfg=None):
-    """n missions for every build; mission k is the same for all of them"""
+    """n missions for every build; mission k is the same for all of them. A build may bring its own "cfg" on top of the common one"""
     r = random.Random(seed); T = calib.teams(); O = calib.orders(); out = []
     for k in range(n):
         m = r.choice(T); mission = r.choice(missions.HAVOC_MAPS); order = havoc.order(mission, faction or r.choice(havoc.FACTIONS), tuple(mutators) if mutators else r.choice(O))
         pool = [dict(b) for b in mates] if mates else [builds.from_community(p) for p in r.sample(m['players'], 4)]
         for b in pool: b['skill'] = team_skill
         for i, b in enumerate(B):
-            me = dict(b, skill=skill); same = [x for x in pool if x['archetype'] != me['archetype'] or x['archetype'] in ('psyker', 'veteran', 'dauntless', 'ogryn')]
-            out.append(dict(team=[me] + (same + pool)[:3], order=order, seed=5000 + seed * 1000 + k, coordination=coordination, maxt=maxt, cfg=cfg, tag=dict(config=i, k=k, match=-1)))
+            me = dict(b, skill=skill); own = me.pop('cfg', None); same = [x for x in pool if x['archetype'] != me['archetype'] or x['archetype'] in ('psyker', 'veteran', 'dauntless', 'ogryn')]
+            out.append(dict(team=[me] + (same + pool)[:3], order=order, seed=5000 + seed * 1000 + k, coordination=coordination, maxt=maxt, cfg=dict(cfg or {}, **own) if own else cfg, tag=dict(config=i, k=k, match=-1)))
     return out
 def row(r):
     p, mi = r['players'][0], max(.5, r['time'] / 60); S = lambda k: sum(q.get(k, 0) for q in r['players'])

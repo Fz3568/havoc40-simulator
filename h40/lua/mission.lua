@@ -315,9 +315,10 @@ function M.help(dt, t, calm)
 			elseif t >= g.ends then finish(u, t) end
 		elseif u.helping then
 			local p = u.helping
-			if not able(u) or not (p.downed or p.disabled or p.hogtied) then drop_help(u)
+			if not able(u) or p.lifted_at or not (p.downed or p.disabled or p.hogtied) then drop_help(u)
 			else
 				local d = E.dist(u, p)
+				if p.downed and u.lifts then u.reach_goal = (A.can_lift(u) or t - (u.lifted_mate or -9) < 1) and A.lift_reach(u) - 1 or 1.2 end      -- his voice carries: he need not run all the way
 				if p.disabled and HELD[p.disabled] then u.rescue_target, u.reach_goal = p.disabler, 1.8
 				elseif d < 1.8 then
 					u.rescue_target = nil
@@ -333,7 +334,7 @@ function M.help(dt, t, calm)
 	end
 	for i = 1, #W.players do
 		local p = W.players[i]
-		local bad = p.downed or p.disabled or (p.gone and p.hogtied and p.pos.x <= W.anchor.x + 12)
+		local bad = not p.lifted_at and (p.downed or p.disabled or (p.gone and p.hogtied and p.pos.x <= W.anchor.x + 12))
 		if not bad then p.trouble_t = nil
 		else
 			if not p.trouble_t then p.trouble_t, p.trouble_at = t, t + 0.35 + W.players[1].co.help_delay * -log(max(0.03, random())) end
@@ -345,6 +346,7 @@ function M.help(dt, t, calm)
 					if u.helping == p then helped = true end
 					if u ~= p and able(u) and not u.helping and not u.using then
 						local d = E.dist(u, p) + u.close * 2.5
+						if p.downed and A.can_lift(u) then d = max(0, E.dist(u, p) - A.lift_reach(u)) end      -- the shout works from here, enemies or not
 						if d < bd then best, bd = u, d end
 						-- everyone who can see it shoots at what is holding a friend
 						if p.disabled and HELD[p.disabled] and not u.rescue_target and E.dist(u, p) < 28 and random() < u.co.help * 0.3 then u.rescue_target = p.disabler end

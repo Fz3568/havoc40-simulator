@@ -105,6 +105,7 @@ function PL.go_down(u, t)
 	PL.enter(u, "knocked_down", nil, W.dt, t)
 	interrupt(u, "knocked_down")
 	u.downed, u.down_t = true, t
+	u.ud:write_component("assisted_state_input").force_assist = false
 	u.stat.downed = u.stat.downed + 1
 	u.down_log[#u.down_log + 1] = { t, u.last_hit_by and u.last_hit_by.breed and u.last_hit_by.breed.name or "ground/bleed" }
 	local _, a, b = u.buffs:add_externally_controlled_buff(PCC.knocked_down_damage_reduction_buff, t)
@@ -119,6 +120,19 @@ function PL.go_down(u, t)
 		if pt then pt.downed_unit = u p.buffs:add_proc_event(BuffSettings.proc_events.on_ally_knocked_down, pt) end
 	end
 	u.mv.is_dodging = false
+end
+-- a Veteran's shout or a Sister's syringe picks people up from afar: the game sets a mark on whoever is down or netted, and the rest runs by itself
+local AFAR = require("scripts/settings/character_state/character_state_assist_settings").force_assist_duration
+local function from_afar(u, t)
+	local a = u.ud:write_component("assisted_state_input")
+	if not a.force_assist then u.lifted_at = nil return end
+	if not (u.downed or u.disabled == "netted") then a.force_assist, u.lifted_at = false, nil return end
+	u.lifted_at = u.lifted_at or t + AFAR
+	if t >= u.lifted_at then
+		a.force_assist, u.lifted_at = false, nil
+		E.count("picked up from afar")
+		if u.downed then PL.get_up(u, t) else PL.release(u, u.disabler, "freed") end
+	end
 end
 function PL.get_up(u, t)
 	if not u.downed then return end
@@ -237,6 +251,7 @@ function PL.frame(u, dt, t)
 	local frame = math.floor(t / dt + 0.5)
 	local we, ab = u.weapon_ext, u.ability
 	if u.gone then return end
+	from_afar(u, t)
 	D.face(u, u.target and ALIVE[u.target] and u.target or nil)
 	u.ud:write_component("inair_state").on_ground = true
 	u.pos.x, u.pos.y = max(0, min(W.level.length, u.pos.x)), max(-13, min(13, u.pos.y))

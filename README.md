@@ -46,10 +46,18 @@ common in well drilled ones.
 
 | role | who | what changes |
 |---|---|---|
-| sniper | Veteran | gunners, reapers, snipers, trappers, bombers and flamers first; mutants and bursters less; a burster only when its blast (6 m) hits no team-mate |
+| sniper | Veteran | trappers, snipers, grenadiers and flamers before anything else, then gunners, reapers and hounds; mutants and bursters less; a burster only when its blast (6 m) hits no team-mate. The others leave the first four to him unless they are within 9 m |
 | horde | Psyker | thins the crowd: groaners and light gunmen before elites |
 | guard | Ogryn | staggers and pushes more, taunts for the others too, stands by whoever is pressed hardest |
 | boss | the fourth | monsters and captains first, helps the guard, quicker to help the others up |
+
+**Getting up again.** What a well drilled group does better is less avoiding blows than getting people back on their feet: it reacts sooner,
+nearly always sends somebody and kneels down in the thick of it (`help_delay`, `help`, `cover_me` in `A.COORD`). A Veteran's shout with
+"Only In Death Does Duty End" gets up everybody down within 9 m, 1.5 s after it; he runs only as far as his voice has to carry. A Sister's
+syringe does the same for one friend who is down or netted.
+
+**The front line gets hit more.** Ogryn, Sister, Arbites, Skitarius, Zealot and Hive Scum avoid fewer blows than a Veteran or Psyker of the
+same skill (`A.FRONT` in `agent.lua`): with equal chances for all they lost only half to two thirds of the health real ones lose.
 
 **Ammunition is the Veteran's first.** Others take a pack only when it would not fit into the Veteran's reserve any more, also when both are
 low (`M.claims` in `mission.lua`). A group that plays together always keeps to that, an ordinary one seven times out of ten; otherwise

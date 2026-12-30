@@ -1,6 +1,6 @@
 """Checks of the fight layer. Each one guards against a mistake that was really made and found.   python -E tests/test_fight.py [name ...]"""
 import os, sys, time; sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))); sys.stdout.reconfigure(encoding='utf-8')
-from h40 import sim, calib, runtime, policy, compare, missions, havoc
+from h40 import sim, calib, runtime, policy, compare, missions, havoc, builds
 bad = 0
 def check(name, ok, detail=''):
     global bad; bad += not ok; print('%s  %s %s' % ('ok  ' if ok else 'FAIL', name, detail), flush=True)
@@ -200,6 +200,45 @@ def t_medicae():
     """the Medicae skull healed people who stood, and lifted nobody out of a net"""
     r = skull('local p = W.players[2] p.gone = false u.pos.x, p.pos.x, p.pos.y = W.anchor.x, W.anchor.x + 9, 0 local before = u.stat.blitzes PL.go_down(p, W.t) STEP(12, true) local up = not p.downed PL.disable(p, "netted", nil) STEP(12, true) return up, not p.disabled, u.stat.blitzes - before')
     check('the Medicae skull gets up whoever is down or netted', r[0] and r[1] and r[2] >= 2, str(r))
+LIFT = 'veteran_combat_ability_revive_nearby_allies'
+def shouter(lift=True):
+    """a community Veteran with the shout, with or without the talent that gets people up"""
+    for m in calib.teams():
+        for p in m['players']:
+            if p['class'] == 'veteran':
+                b = builds.from_community(p); t = dict(b['talents']) if isinstance(b['talents'], dict) else {x: 1 for x in b['talents']}
+                if 'veteran_combat_ability_stagger_nearby_enemies' in t:
+                    t.pop(LIFT, None)
+                    if lift: t[LIFT] = 1
+                    return dict(b, talents=t if isinstance(b['talents'], dict) else list(t))
+def t_lift():
+    """a shout with 'Only In Death Does Duty End' gets up whoever is down within its 9 m, after 1.5 s"""
+    out = []
+    for lift, dist in ((True, 4), (True, 12), (False, 4)):
+        rt, g = arena(shouter(lift)); rt.execute(STEP)
+        out.append(rt.eval("""function(dist) for i = 3, #W.players do W.players[i].gone = true end local u, p = W.players[1], W.players[2] u.pos.x, u.pos.y, p.pos.x, p.pos.y = W.anchor.x, 0, W.anchor.x + dist, 0
+          STEP(1) PL.go_down(p, W.t) local t0, up = W.t, nil u.sk.ability_hold = 1e6
+          for i = 1, 30 do u.pos.x = W.anchor.x STEP(0.2, true) if not p.downed and not up then up = W.t - t0 end end
+          return u.lifts and true or false, A.lift_reach(u) or 0, up or -1 end""")(dist))
+    (a, ra, ta), (b, rb, tb), (c, rc, tc) = out
+    check('the shout gets the fallen up within its reach only', a and ra == 9 and 1.5 <= ta <= 5 and tb == -1 and not c and tc == -1, str(out))
+def t_runs_to_shout():
+    """the Veteran whose shout is ready goes to a far friend, stops within earshot and shouts instead of kneeling"""
+    rt, g = arena(shouter()); rt.execute(STEP)
+    r = rt.eval("""function() local min = math.min for i = 3, #W.players do W.players[i].gone = true end local u, p = W.players[1], W.players[2] u.pos.x, u.pos.y, p.pos.x, p.pos.y = W.anchor.x, 0, W.anchor.x + 14, 0 STEP(1) PL.go_down(p, W.t) local t0, near = W.t, 99
+      for i = 1, 60 do M.help(0.2, W.t, true) STEP(0.2, true) if not p.downed then return W.t - t0, near, u.stat.revives end near = min(near, E.dist(u, p)) end return -1, near, u.stat.revives end""")()
+    check('he shouts from afar instead of kneeling', 1.5 <= r[0] <= 9 and r[1] > 2.5 and r[2] == 0, str(r))
+def t_syringe():
+    """the Sister's syringe gets up whoever is down and frees whoever is netted"""
+    b = next((builds.from_community(p) for m in calib.teams() for p in m['players'] if p['class'] == 'dauntless' and 'dauntless_ability_syringe' in builds.from_community(p)['talents']), None)
+    rt, g = arena(b); rt.execute(STEP)
+    r = rt.eval("""function() for i = 3, #W.players do W.players[i].gone = true end local u, p = W.players[1], W.players[2] local n = u.combat and u.combat.name local function near() u.pos.x, u.pos.y, p.pos.x, p.pos.y = W.anchor.x, 0, W.anchor.x + 3, 0 end
+      near() STEP(1) PL.go_down(p, W.t) for i = 1, 60 do near() STEP(0.2, true) if not p.downed then break end end local a = not p.downed
+      for i = 1, 100 do near() STEP(0.2) end PL.disable(p, "netted", nil) for i = 1, 60 do near() STEP(0.2, true) if not p.disabled then break end end return n or "none", a, not p.disabled end""")()
+    check('the syringe lifts the fallen and the netted', r[0] == 'dauntless_syringe' and r[1] and r[2], str(r))
+def t_front():
+    """an Ogryn avoids fewer blows than a Veteran of the same skill"""
+    rt, g = arena(); f = rt.eval('A.FRONT'); check('the front line gets hit more', f['ogryn'] > f['cryptic'] > 0 and f['veteran'] is None and f['psyker'] is None)
 def t_bypass():
     """the rule for packs a group walks past looked for the wrong label, so every pack on the map was fought"""
     j = calib.jobs(4, 11)[1]; r = sim.run(sim.new(), j['team'], j['order'], j['seed'], maxt=240.); check('some packs off the path are left alone', r['skipped'] > 2, '%d enemies' % r['skipped'])

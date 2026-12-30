@@ -27,9 +27,13 @@ A.SKILL = {
 	foresee = { .70, .60, "p" },                             -- expects a huge fight before it is there
 	ability_delay = { 2.5, -.35, "x" }, ability_sense = { .7, .5, "p" }, blitz_every = { 11, -.25, "x" }, give_ground = { .6, .7, "p" }, push = { .6, .6, "p" }, position = { .62, .5, "p" } --[[ finds a wall or doorway to fight from ]], footwork = { .78, .55, "p" } --[[ share of full walking speed kept up while fighting ]], cover = { .55, .5, "p" }, look = { .55, .4, "p" },
 }
+-- Who stands in front gets hit more: with equal skill for all, Vets and Psykers lost as much health as 288 real ones, the front line only half to
+-- two thirds (Ogryn 534 against 1064 per 30 minutes, Sister 522/945, Arbites 360/634, Skitarius 394/648, Zealot 669/952). Taken off the chance to avoid a blow.
+A.FRONT = { ogryn = .6, dauntless = .5, adamant = .5, cryptic = .4, zealot = .3, broker = .2 }
 A.COORD = {
 	spread = { 4.2, -.28, "x" },                             -- typical distance from the middle of the group, metres
-	help_delay = { 1.1, -.30, "x" }, help = { .88, .7, "p" }, focus = { .45, .6, "p" }, cover_me = { .5, .7, "p" }, stagger_abilities = { .4, .7, "p" }, wait = { .7, .8, "p" }, share = { .5, .7, "p" },
+	-- what a drilled team does better is getting people back up: it goes down nearly as often as any other and dies far less
+	help_delay = { 1.1, -.55, "x" }, help = { .88, 1.0, "p" }, focus = { .45, .6, "p" }, cover_me = { .5, 1.1, "p" }, stagger_abilities = { .4, .7, "p" }, wait = { .7, .8, "p" }, share = { .5, .7, "p" },
 	roles = { .10, 1.35, "p" },                              -- how strictly the four split the work (A.duties): rare in ordinary groups, .6 at +2
 }
 local function resolve(tbl, z, over)
@@ -59,6 +63,7 @@ function A.setup(u, build)
 	u.blitz = A.ability_plan(u, "grenade_ability", eq.grenade_ability)
 	u.medic = u.blitz and u.blitz.name == "cryptic_servo_skull_order" and u.talent:has_special_rule("cryptic_servo_skull_inject_ally") or false
 	if u.medic and not u.talent:has_special_rule("cryptic_servo_skull_flamethrower") then u.blitz.use = "medic" end
+	u.lifts = u.combat and u.combat.name == "veteran_combat_ability" and u.talent:has_special_rule("shout_revives_allies") or false
 end
 function A.role(u)
 	local best = { melee = 0, ranged = 0 }
@@ -218,13 +223,15 @@ local function focus(e, d) return FOCUS[e.breed.name] and max(0, min(1, (14 - d)
 -- The split of work in a well drilled group. sniper: gunners and the specials that shoot, net, burn and throw. horde: thins the crowd. guard:
 -- staggers and taunts what is round the team. boss: monsters and captains, and a hand for the guard. Factors on what an enemy is worth.
 local DUTY = {
-	sniper = { renegade_netgunner = 3, renegade_grenadier = 3, cultist_grenadier = 3, renegade_flamer = 3, cultist_flamer = 3, renegade_sniper = 2.5, renegade_gunner = 2.5, cultist_gunner = 2.5, chaos_ogryn_gunner = 2.5, renegade_plasma_gunner = 2.5,
+	sniper = { renegade_netgunner = 6, renegade_grenadier = 5, cultist_grenadier = 5, renegade_flamer = 5, cultist_flamer = 5, renegade_sniper = 6, chaos_hound = 2, chaos_armored_hound = 2, chaos_hound_mutator = 2, renegade_gunner = 2.5, cultist_gunner = 2.5, chaos_ogryn_gunner = 2.5, renegade_plasma_gunner = 2.5,
 		cultist_mutant = .3, cultist_mutant_mutator = .3, chaos_poxwalker_bomber = .5, lesser = .6, boss = .5 },
-	horde = { lesser = 16, renegade_rifleman = 4, renegade_assault = 4, cultist_assault = 4, boss = .5, other = .5 },
-	guard = { boss = .7 },
-	boss = { boss = 4 },
+	horde = { his = .4, lesser = 16, renegade_rifleman = 4, renegade_assault = 4, cultist_assault = 4, boss = .5, other = .5 },
+	guard = { boss = .7, his = .4 },
+	boss = { boss = 4, his = .4 },
 }
 local OWN = { veteran = "sniper", psyker = "horde", ogryn = "guard" }
+-- what the others leave to the sniper unless it is close: he gets three quarters of the trappers, two thirds of the snipers, 6 of 10 bombers and flamers
+local SNIPERS = { renegade_netgunner = true, renegade_sniper = true, renegade_grenadier = true, cultist_grenadier = true, renegade_flamer = true, cultist_flamer = true }
 function A.duties()                                          -- every class its own job; doubles and gaps are filled by who suits best
 	local free, left = { sniper = true, horde = true, guard = true, boss = true }, {}
 	for i = 1, #W.players do local u = W.players[i] local d = OWN[u.build.archetype] if d and free[d] then u.duty, free[d] = d, nil else left[#left + 1] = u end end
@@ -237,6 +244,8 @@ function A.duties()                                          -- every class its 
 		end
 	end
 	for _, u in ipairs(left) do u.duty = "boss" end
+	W.sniper = nil
+	for i = 1, #W.players do if W.players[i].duty == "sniper" then W.sniper = W.players[i] end end
 	for i = 1, #W.players do local u = W.players[i] if u.duty == "boss" then u.co.help = u.co.help + (0.97 - u.co.help) * u.co.roles * 0.7 end end
 end
 local function at_mates(u, e)                                -- is this enemy on somebody else?
@@ -244,11 +253,12 @@ local function at_mates(u, e)                                -- is this enemy on
 	for i = 1, #W.players do local p = W.players[i] if p ~= u and not p.gone then local dx, dy = p.pos.x - e.pos.x, p.pos.y - e.pos.y if dx * dx + dy * dy < 12 then return true end end end
 	return false
 end
+local function sniper_up() local s = W.sniper return s and not (s.gone or s.downed or s.disabled) end
 local function by_duty(u, e, w)
 	local f = DUTY[u.duty]
 	local boss = e.breed.tags.monster or e.kind == "captain"
 	if not f then return boss and u.boss_pull or 1 end
-	local m = f[e.breed.name] or boss and f.boss or w <= 1 and f.lesser or f.other or 1
+	local m = f[e.breed.name] or f.his and SNIPERS[e.breed.name] and sniper_up() and E.dist(u, e) > 9 and f.his or boss and f.boss or w <= 1 and f.lesser or f.other or 1
 	if (u.duty == "guard" or u.duty == "boss") and not boss and at_mates(u, e) then m = m * (u.duty == "guard" and 2 or 1.5) end
 	local r = u.co.roles
 	if boss then return (1 + (m - 1) * r) * u.boss_pull end
@@ -631,6 +641,7 @@ local function react(u, t)
 				local d = max(0.1, sqrt(dx * dx + dy * dy))
 				local dot = (dx * (u.face_x or 1) + dy * (u.face_y or 0)) / d
 				local load = max(0, u.close - 2) * 0.05 + (dot < -0.2 and 0.5 or dot < 0.4 and 0.2 or 0) + (u.helping and 0.35 or 0) + (u.casting and 0.3 or 0)
+				load = load + (A.FRONT[u.build.archetype] or 0)
 				if a.grab or a.sniper then load = load * 0.35 end             -- hounds, trappers, mutants and snipers announce themselves loudly
 				local kind = a.grab and "grab" or a.sniper and "sniper" or a.burst and "burst" or a.blast and "blast" or a.ground and "ground" or tags.monster and "monster" or (tags.elite or tags.ogryn or e.kind == "captain") and "heavy" or "light"
 				E.count("seen " .. kind)
@@ -732,6 +743,18 @@ local function abilities(u, t)
 	if ready and c.name == "dauntless_syringe" then              -- for the others: their trouble counts, not one's own
 		local mate, need = A.needy(u, 8)
 		if mate then trouble = need * 1.3 else ready = false end
+	end
+	if u.lifts then                                              -- somebody is down within reach of the shout: seen, thought of, shouted
+		local mate = ready and A.lying(u, A.lift_reach(u) - 0.3)
+		if not mate then u.lift_at = nil
+		elseif not u.lift_at then u.lift_at = t + 0.3 + u.co.help_delay * 0.6 * -log(max(0.05, random()))
+		elseif t >= u.lift_at then
+			u.lift_at, u.want_ability, u.ability_from, u.lifted_mate = nil, nil, nil, t
+			A.fire(u, c, t)
+			W.team_ability_t = t
+			E.count("shout lifts")
+			return
+		end
 	end
 	local prey = ready and c.use == "elite" and A.prey(u, 5) or nil
 	if prey and (prey.breed.tags.monster or prey.kind == "captain") then u.ability_from = t end      -- the boss is what the charges were kept for: all of them, one after the other

@@ -81,13 +81,29 @@ function A.fallen(u, reach)                                   -- a friend who is
 		end
 	end
 end
+-- a shout that lifts ("Only In Death Does Duty End"): how far it reaches with the talents worn, and who lies within that
+function A.lift_reach(u)
+	if not u.lifts then return nil end
+	return 9 * (u.buffs:stat_buffs().shout_radius_modifier or 1)
+end
+function A.can_lift(u) return u.lifts and u.combat and not u.casting and A.ready(u, u.combat) and true or false end
+function A.lying(u, reach)
+	for i = 1, #W.players do
+		local p = W.players[i]
+		if p ~= u and p.downed and not p.gone and not p.lifted_at and E.dist(u, p) < reach then
+			local soon = false                               -- somebody kneeling there is about to finish anyway
+			for j = 1, #W.players do local g = W.players[j].using if g and g.who == p and g.ends - W.t < 1.2 then soon = true end end
+			if not soon then return p end
+		end
+	end
+end
 -- helping hands: whom a syringe goes to is the nearby friend who needs it most
 function A.needy(u, reach)
 	local best, bs = nil, -1
 	for i = 1, #W.players do
 		local p = W.players[i]
-		if p ~= u and not p.gone and not p.downed and HEALTH_ALIVE[p] and E.dist(u, p) < reach then
-			local s = (1 - p.health:current_health_percent()) * 1.2 + (p.tough:current_toughness_percent() < 0.35 and 1 or 0) + p.close * 0.15
+		if p ~= u and not p.gone and not p.lifted_at and HEALTH_ALIVE[p] and E.dist(u, p) < reach then
+			local s = (p.downed or p.disabled == "netted") and 3 or (1 - p.health:current_health_percent()) * 1.2 + (p.tough:current_toughness_percent() < 0.35 and 1 or 0) + p.close * 0.15
 			if s > bs then best, bs = p, s end
 		end
 	end
