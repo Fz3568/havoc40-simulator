@@ -37,7 +37,7 @@ missions, with `"cfg": {...}` overriding `CFG` in `h40/sim.py`, `"only": "crypti
 - **No number for a class, weapon or talent.** If a weapon is off, find out why and write the reason as something that holds for everybody.
   Scaling one weapon until it fits makes the comparison with real players worthless.
 - **Read the game's scripts before assuming or fitting anything about how the game behaves.** A number is fitted only where they give no answer.
-- **Fit on totals only**, and few of them: `bypass`, `ammo_found`, speeds, `D.SWEEP_REACH`, the typical values in `A.SKILL`.
+- **Fit on totals only**, and few of them: `bypass`, `ammo_found`, speeds, the typical values in `A.SKILL`.
 - **The game's own Lua is never edited.** Only what the engine would do is stood in for, in `h40/lua/`.
 - **Every bug gets a test** in `tests/test_fight.py` that says in one line what went wrong.
 - **An impossible number is a bug, not a matter of tuning**: 22 uses of a 50-second ability a minute, health lost below zero, a gun that is

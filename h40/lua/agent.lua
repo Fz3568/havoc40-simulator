@@ -617,7 +617,7 @@ local function press_attack(u, t)
 	-- only enemies have a size: a friend the syringe was for is nobody to strike
 	if not row or not tg or not tg.size or not HEALTH_ALIVE[tg] or u.in_cover then if q.weapon_action and not u.blocking then q.weapon_action = nil end return end
 	local melee = u.slot == "slot_primary"
-	if melee and E.dist(u, tg) > 3.3 + tg.size then return end
+	if melee and E.dist(u, tg) > D.blade_reach(u) + tg.size then return end
 	if q.weapon_action then
 		if t - (u.pressed_at or 0) > 1.7 then q.weapon_action = nil u.seq_i, u.pre_i = 1, 1 end
 		return
@@ -949,7 +949,10 @@ local function hop(u, t)                                     -- a dodge just to 
 	if PL.dodge(u, x * b - y * s * 0.8, y * b + x * s * 0.8) then E.count("free dodge") end
 end
 local SPEED = 4.0
-local SPRINT_COST = 1.0                                     -- stamina a second, the usual weapon value
+local function sprint_cost(u)                               -- stamina a second, by the weapon in hand
+	local s = u.weapon_ext:stamina_template()
+	return (s and s.sprint_cost_per_second or 1) * (u.buffs:stat_buffs().sprinting_cost_multiplier or 1)
+end
 local function step(u, tx, ty, speed, dt, stop, key)         -- key: this is a place to get to, round corners if need be; without it only a direction
 	local dx, dy = tx - u.pos.x, ty - u.pos.y
 	local d = sqrt(dx * dx + dy * dy)
@@ -984,7 +987,7 @@ local function move(u, t, dt)
 	end
 	if FL.on then hx0, hy0 = FL.near(hx0, hy0) u.way_home, u.way_there = u.way_home or {}, u.way_there or {} end
 	local v = SPEED * (u.buffs:stat_buffs().movement_speed or 1)
-	local run = v * 1.3
+	local run = v * u.archetype.sprint.sprint_move_speed / SPEED * (u.buffs:stat_buffs().sprint_movement_speed or 1)
 	if u.cover_until then u.in_cover = t >= u.cover_from and t < u.cover_until and u.close == 0 if t >= u.cover_until or u.close > 0 then u.cover_until, u.in_cover = nil, nil end end
 	local sprint, dash
 	if u.hazard and HEALTH_ALIVE[u.hazard] and not (u.stands_for == u.hazard and t < (u.stands_until or 0)) and not (u.flee and t < u.flee) and E.dist(u, u.hazard) < 6.5 then u.flee, u.flee_from = t + 0.2, u.hazard.pos end
@@ -1081,7 +1084,7 @@ local function move(u, t, dt)
 		local st = u.ud:read_component("stamina")
 		sc.is_sprinting = u.mv.method == "sprint" and st.current_fraction > 0
 		if sc.is_sprinting then
-			Stamina.drain(u, dt * SPRINT_COST, t)
+			Stamina.drain(u, dt * sprint_cost(u), t)
 			if dash or s > 0.1 then u.ud:write_component("first_person").rotation = Quaternion.look(V3(u.mx, u.my, 0)) end
 		end
 	end

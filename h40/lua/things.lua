@@ -133,12 +133,23 @@ end
 
 ---------------------------------------------------------------- burning, toxic or healing ground: the template's own buffs on whoever stands in it
 function T.spawn_liquid(position, template, flow, source, max_liquid, _, source_item, side)
-	local cells = max_liquid or template.max_liquid or 40
-	local u = { pos = V3(position.x, position.y, 0), thing = "liquid", tpl = template, source = source, item = source_item, born = W.t, radius = max(1.5, sqrt(cells / math.pi) * 0.9), ends = W.t + (template.life_time or 15), inside = {} }
+	-- so many hexagons of so many metres, filled from the middle outwards; how fast follows from the template's pressure (worked out from liquid_area_extension.lua)
+	local cells, wide = max_liquid or template.max_liquid or 40, template.cell_size or 1
+	local size = max(3, cells * 0.866 * wide * wide)
+	local u = { pos = V3(position.x, position.y, 0), thing = "liquid", tpl = template, source = source, item = source_item, born = W.t, radius = sqrt(size / math.pi), ends = W.t + (template.life_time or 15), inside = {} }
+	u.fills = max(0.3, sqrt(cells / 3) * 7.2 / ((template.start_pressure or 40) + (template.end_pressure or 10)))
+	if FL.on then u.rank, u.n = FL.pool(position.x, position.y, size) end
 	u.from_player = source and source.player ~= nil
 	ALIVE[u], POSITION_LOOKUP[u] = true, u.pos
 	T.list[#T.list + 1] = u
 	return u
+end
+-- is this place in it by now?
+function T.in_pool(l, p, t)
+	local share = min(1, ((t - l.born + 0.05) / l.fills) ^ 2)
+	if l.rank then local k = l.rank[FL.cell(p.x, p.y) or -1] return k ~= nil and k <= max(1, share * l.n) end
+	local dx, dy = p.x - l.pos.x, p.y - l.pos.y
+	return dx * dx + dy * dy <= l.radius * l.radius * share
 end
 local function liquid_buff(l, e, is_player, t)
 	local tpl = l.tpl
@@ -158,10 +169,8 @@ local function step_liquid(l, dt, t)
 	end
 	if t < (l.next or 0) then return end
 	l.next = t + 0.2
-	local r = l.radius * min(1, 0.35 + (t - l.born) / 0.8)
 	local function visit(e, is_player)
-		local dx, dy = e.pos.x - l.pos.x, e.pos.y - l.pos.y
-		local within = dx * dx + dy * dy <= r * r and HEALTH_ALIVE[e]
+		local within = HEALTH_ALIVE[e] and T.in_pool(l, e.pos, t)
 		local had = l.inside[e]
 		if within and not had then l.inside[e] = liquid_buff(l, e, is_player, t) or true
 		elseif had and not within then
@@ -221,7 +230,7 @@ function T.reset()
 		for i = 1, #T.list do local l = T.list[i] if l.thing == "liquid" and not l.from_player then local dx, dy = l.pos.x - pos.x, l.pos.y - pos.y if dx * dx + dy * dy < (r + l.radius) ^ 2 then l.ends = W.t n = n + 1 end end end
 		return n
 	end, traverse_logic = function () return nil end, is_position_in_liquid = function (_, p)
-		for i = 1, #T.list do local l = T.list[i] if l.thing == "liquid" then local dx, dy = l.pos.x - p.x, l.pos.y - p.y if dx * dx + dy * dy <= l.radius * l.radius then return true end end end
+		for i = 1, #T.list do local l = T.list[i] if l.thing == "liquid" and T.in_pool(l, p, W.t) then return true end end
 		return false
 	end })
 end

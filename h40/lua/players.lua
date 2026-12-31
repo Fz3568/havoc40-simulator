@@ -221,7 +221,7 @@ function PL.push_off(u, e)
 end
 function PL.time_scale(u, what)                              -- revive speed buffs, as the interaction system applies them
 	local sb = u.buffs:stat_buffs()
-	return (what == "revive" and sb.revive_speed_modifier or 1)
+	return (sb.revive_speed_modifier or 1) / (what == "revive" and sb.revive_duration_multiplier or 1)
 end
 PL.durations = { revive = Interactions.revive.duration, net = Interactions.remove_net.duration, rescue = Interactions.rescue and Interactions.rescue.duration or 3 }
 
@@ -309,5 +309,6 @@ function PL.overload(u, t)
 	E.count("overload")
 	local c = u.ud:write_component("warp_charge") c.current_percentage, c.state = 0, "idle"
 	local s = u.ud:write_component("slot_secondary") s.overheat_current_percentage, s.overheat_state = 0, "idle"
+	if u.talent:has_special_rule("psyker_no_knock_down_overload") then return end      -- one Psyker talent leaves its owner standing
 	u.ud:write_component("knocked_down_state_input").knock_down = true
 end

@@ -130,8 +130,8 @@ local function equip(u, slot, spec, t)
 	Weapon = Weapon or require("scripts/extension_systems/weapon/weapon")
 	local tpl = WeaponTemplates[spec.template]
 	if not tpl then error("unknown weapon template " .. tostring(spec.template)) end
-	local stats = {}
-	for name in pairs(tpl.base_stats or {}) do stats[#stats + 1] = { name = name, value = (spec.stats and spec.stats[name]) or spec.stat_default or 0.8 } end
+	local stats = {}                                         -- unknown ones: the average of a finished weapon, which has four at 80% and one at 60%
+	for name in pairs(tpl.base_stats or {}) do stats[#stats + 1] = { name = name, value = (spec.stats and spec.stats[name]) or spec.stat_default or 0.76 } end
 	local item = { name = spec.id or spec.template, weapon_template = spec.template, base_stats = stats, perks = {}, traits = {}, item_type = slot == "slot_primary" and "WEAPON_MELEE" or "WEAPON_RANGED" }
 	for i, p in ipairs(spec.perks or {}) do item.perks[i] = { id = p[1], rarity = p[2], value = p[3] } end
 	for i, p in ipairs(spec.blessings or {}) do item.traits[i] = { id = p[1], rarity = p[2], value = p[3] } end

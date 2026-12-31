@@ -14,6 +14,7 @@ W.level = L
 function W.set_level(d)
 	L.length, L.sight_fwd, L.sight_back, L.segments, L.stations, L.beacons, L.spawners = d.length, d.sight_fwd, d.sight_back, d.segments, d.stations, d.beacons, d.spawners
 	L.name, L.points = d.mission, d.points
+	L.bosses, L.daemonhosts, L.doors = d.bosses, d.daemonhosts, d.doors
 end
 -- the game's own per-map spawn points (twins, rituals) are real coordinates: project them onto the real path
 local baked
@@ -540,18 +541,24 @@ function W.new_mission(spec)
 	if rawget(_G, "T") then T.reset() end
 	-- players first, so that sides know them
 	W.add_players(spec)
-	-- spawner units along the level
-	for x = 6, L.length - 6, W.cfg.spawner_spacing do
-		for side = -1, 1, 2 do
-			if math.random() < W.cfg.spawner_density then W.spawners[#W.spawners + 1] = new_spawner(x + math.random() * 6 - 3, side * (6 + math.random() * 7), {}) end
+	-- hidden doors where the map has them (h40.levels places). The bench asks for none, a map without any gets some at random
+	if W.cfg.spawner_density > 0 then
+		if L.doors and #L.doors > 0 then for i = 1, #L.doors do local d = L.doors[i] W.spawners[i] = new_spawner(d[1], d[2], {}) end
+		else
+			for x = 6, L.length - 6, W.cfg.spawner_spacing do
+				for side = -1, 1, 2 do
+					if math.random() < W.cfg.spawner_density then W.spawners[#W.spawners + 1] = new_spawner(x + math.random() * 6 - 3, side * (6 + math.random() * 7), {}) end
+				end
+			end
 		end
 	end
-	-- monster spawn points: one or two per stretch of path, as level sections
-	local sections = W.cfg.monster_sections
-	for s = 1, sections do
-		for _ = 1, 2 do
-			local d = L.length * (0.08 + 0.84 * (s - 1 + math.random()) / sections)
-			for _, kind in ipairs({ "monsters", "witches" }) do state.pacing:add_monster_spawn_point({}, V3(d, 4, 0), V3(d, 0, 0), d, s, kind) end
+	-- places for bosses and Daemonhosts, with the map's own sections: a section gets one boss or patrol at most, however many the order asks for
+	for kind, list in pairs({ monsters = L.bosses or {}, witches = L.daemonhosts or {} }) do
+		for i = 1, #list do
+			local s, x, y = list[i][1], clampx(list[i][2]), list[i][3]
+			local px, py = x, max(-L.half, min(L.half, y))
+			if FL.on then px, py = FL.near(x, y) end
+			state.pacing:add_monster_spawn_point({}, V3(px, py, 0), V3(x, 0, 0), x, s, kind)
 		end
 	end
 	state.main_path:on_gameplay_post_init()

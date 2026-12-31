@@ -64,7 +64,7 @@ def level(name):
             if not ok: break
             reach = (j - i) * 2
         fwd.append(reach)
-    return dict(mission=name, length=total, segments=segments, sight_fwd=fwd, sight_back=fwd, points=[list(p) for p, _ in pts], stations=d.get('stations', []), beacons=d.get('beacons', []), spawners=d.get('spawners', {}), arenas=d.get('arenas', []))
+    return dict(mission=name, length=total, segments=segments, sight_fwd=fwd, sight_back=fwd, points=[list(p) for p, _ in pts], stations=d.get('stations', []), beacons=d.get('beacons', []), spawners=d.get('spawners', {}), bosses=d.get('bosses', []), daemonhosts=d.get('daemonhosts', []), doors=d.get('doors', []), arenas=d.get('arenas', []))
 
 @lru_cache(None)
 def played():

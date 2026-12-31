@@ -5,6 +5,7 @@ local M = M
 local min, max, abs, sqrt, floor, random, log = math.min, math.max, math.abs, math.sqrt, math.floor, math.random, math.log
 local Pools = require("scripts/settings/pickup/pickup_pools")
 local Overrides = require("scripts/settings/circumstance/mission_overrides/pickup_overrides")
+local GrenadeBox = require("scripts/settings/pickup/pickups/consumable/small_grenade_pickup")
 local Clips = { small_clip = require("scripts/settings/pickup/pickups/consumable/small_clip_pickup"), large_clip = require("scripts/settings/pickup/pickups/consumable/large_clip_pickup") }
 
 ---------------------------------------------------------------- players in, scoreboard on
@@ -268,8 +269,8 @@ local function take(s)
 		if u and (u.gone or A.ammo_left(u) > 0.9) then u = M.claims(W.players, size, A.ammo_left) end      -- nobody takes what they cannot carry
 		if u and A.ammo_left(u) < 1 then W.ammo_taken = (W.ammo_taken or 0) + 1 u.stat.packs = u.stat.packs + 1 give_ammo(u, size) end
 	elseif s.name == "small_grenade" then
-		local u = neediest(function (p) if not p.blitz or p.ability:max_ability_charges("grenade_ability") == 0 then return 99 end return p.ability:remaining_ability_charges("grenade_ability") / max(1, p.ability:max_ability_charges("grenade_ability")) end)
-		if u and u.blitz then u.ability:restore_ability_charge("grenade_ability", 1) end
+		local u = neediest(function (p) if not p.blitz or p.ability:max_ability_charges("grenade_ability") == 0 or p.talent:has_special_rule("disable_grenade_pickups") then return 99 end return p.ability:remaining_ability_charges("grenade_ability") / max(1, p.ability:max_ability_charges("grenade_ability")) end)
+		if u and u.blitz then u.ability:restore_ability_charge("grenade_ability", GrenadeBox.charges_restored) end      -- a box fills up whoever takes it
 	else W.bag[s.name] = (W.bag[s.name] or 0) + 1 end
 end
 T.medical_crate = require("scripts/settings/deployables/templates/medical_crate").proximity_init_data
@@ -283,8 +284,9 @@ local function supplies(t, calm)
 	M.med_crate(t)
 	if not calm then return end
 	if (W.bag.syringe_corruption_pocketable or 0) > 0 then
-		local u, v = neediest(function (p) return -(p.health:permanent_damage_taken_percent()) end)
-		if u and -v > 0.3 and not u.downed then W.bag.syringe_corruption_pocketable = W.bag.syringe_corruption_pocketable - 1 u.health:reduce_permanent_damage(u.health:wound_max_health() * 0.5) end
+		-- the healing stimm: at least half of the maximum health at once, corruption included (the game's own buff), so it is kept for whoever is below half
+		local u, v = neediest(function (p) return p.downed and 9 or p.health:current_health_percent() end)
+		if u and v < 0.5 then W.bag.syringe_corruption_pocketable = W.bag.syringe_corruption_pocketable - 1 u.buffs:add_internally_controlled_buff("syringe_heal_corruption_buff", t, "owner_unit", u) E.count("healing stimm") end
 	end
 	W.back_to = nil
 	for _, s in ipairs(W.stations) do
@@ -304,6 +306,7 @@ local function supplies(t, calm)
 		end
 	end
 end
+M.supplies = supplies
 -- Who gets the next charge: first whoever has a single health segment left, however full it is; then the ones who can take the least, if they are hurt;
 -- the sturdy ones only when badly hurt and nobody else needs it. With all of them in decent health the charge stays where it is.
 M.DECENT, M.BADLY, M.STATION_BACK = 0.7, 0.5, 60
@@ -407,7 +410,7 @@ function M.help(dt, t, calm)
 					local cover = false
 					for j = 1, #W.players do local o = W.players[j] if o ~= u and able(o) and E.dist(o, p) < 7 then cover = true end end
 					local ok = u.close <= 1 or cover and u.close <= 2 and random() < u.co.cover_me * dt * 4 or kind == "net" and u.close <= 4 or p.downed and p.health:current_health_percent() < 0.35
-					if ok then u.using = { kind = kind, who = p, ends = t + PL.durations[kind == "net" and "net" or kind == "rescue" and "rescue" or "revive"] / PL.time_scale(u, "revive") } u.blocking = nil end
+					if ok then u.using = { kind = kind, who = p, ends = t + PL.durations[kind == "net" and "net" or kind == "rescue" and "rescue" or "revive"] / PL.time_scale(u, kind) } u.blocking = nil end
 				end
 			end
 		end
@@ -693,5 +696,5 @@ function M.run(maxt, probe)
 	return result
 end
 function T.fire_at(p)
-	for i = 1, #T.list do local l = T.list[i] if l.thing == "liquid" and not l.from_player then local dx, dy = l.pos.x - p.x, l.pos.y - p.y if dx * dx + dy * dy < l.radius * l.radius then return l end end end
+	for i = 1, #T.list do local l = T.list[i] if l.thing == "liquid" and not l.from_player and T.in_pool(l, p, W.t) then return l end end
 end

@@ -564,6 +564,9 @@ function S.netgunner(e, t, dt, d, los)
 		else walk(e, e.target.pos.x, e.target.pos.y, e.speed, dt, 7) end
 	else walk(e, e.pos.x + (e.pos.x >= e.target.pos.x and 10 or -10), e.pos.y, e.speed, dt, 0) end
 end
+local function beside(e, tg, d)                              -- right next to whoever is held, but not inside a wall
+	if FL.on then e.pos.x, e.pos.y = FL.near(tg.pos.x + d, tg.pos.y) else e.pos.x, e.pos.y = tg.pos.x + d, tg.pos.y end
+end
 -- hound: leaps from its real leap distance; dodging the arrival leaves it on cooldown; it holds its victim until killed or pushed off
 function S.hound(e, t, dt, d, los)
 	local A = Actions[e.breed.name]
@@ -577,7 +580,7 @@ function S.hound(e, t, dt, d, los)
 			if dodging then Dodge.sucessful_dodge(tg, e, "melee", ty, e.breed) count("pounce dodged") e.state, e.ready_at = "land", t + L.landing_duration
 			elseif HEALTH_ALIVE[tg] and not tg.disabled and not tg.downed and not tg.gone and PL.push_off(tg, e) == nil then
 				local a = A.target_pounced
-				e.pos.x, e.pos.y = tg.pos.x + 0.3, tg.pos.y
+				beside(e, tg, 0.3)
 				strike(e, tg, a.initial_damage_profile or a.damage_profile, power_of(a, "impact_power_level"), a.damage_type)
 				if HEALTH_ALIVE[tg] and not tg.downed then PL.disable(tg, "pounced", e) e.holding, e.state, e.next_bite = tg, "hold", t + a.damage_start_time end
 			else e.state, e.ready_at = "land", t + L.landing_duration end
@@ -631,7 +634,7 @@ function S.mutant(e, t, dt, d, los)
 	elseif e.state == "smash" then
 		local tg = e.holding
 		if not tg or not HEALTH_ALIVE[tg] or tg.downed or tg.disabled ~= "mutant_charged" then if tg then PL.release(tg, e) end e.holding, e.state, e.ready_at = nil, "miss", t + 1.5 return end
-		e.pos.x, e.pos.y = tg.pos.x + 0.5, tg.pos.y
+		beside(e, tg, 0.5)
 		if e.smash[e.smash_i] and t >= e.grab_t + e.smash[e.smash_i] then e.smash_i = e.smash_i + 1 strike(e, tg, a.damage_profile, power_of(a), a.damage_type) end
 		if e.holding and t >= e.throw_at then PL.release(tg, e, "thrown") FL.put(tg.pos, tg.pos.x, tg.pos.y + (random() < .5 and -6 or 6), 10) e.holding, e.state, e.ready_at = nil, "miss", t + a.after_throw_taunt_duration end
 	elseif e.state == "miss" then if t >= e.ready_at then e.state = "idle" end
@@ -657,6 +660,7 @@ function S.bomber(e, t, dt, d, los)
 		for i = 1, #W.players do local p = W.players[i] if p.incoming and dist(e, p) < 8 then p.incoming[#p.incoming + 1] = { e = e, at = e.fuse_at, seen = t, blast = true } end end
 	else walk(e, e.target.pos.x, e.target.pos.y, e.speed, dt, 0.5) end
 end
+local function throw_speed(a) return a.throw_config.projectile_template.locomotion_template.trajectory_parameters.throw.speed_initial or 20 end
 function S.grenadier(e, t, dt, d, los)
 	local A = Actions[e.breed.name]
 	local a = A.throw_grenade
@@ -666,12 +670,12 @@ function S.grenadier(e, t, dt, d, los)
 			count("grenade " .. e.breed.name)
 			local c = a.throw_config
 			local dx, dy = e.target.pos.x - e.pos.x, e.target.pos.y - e.pos.y
-			local g = T.spawn_projectile(V3(e.pos.x, e.pos.y, 1.6), nil, { name = c.item }, c.projectile_template, "manual_physics", V3(dx / d, dy / d, 0.3), 16, nil, e, false, nil, 1, e.target, nil, nil, nil, "villains")
-			g.flight.land_pos = V3(e.target.pos.x + random() * 2 - 1, e.target.pos.y + random() * 2 - 1, 0)
+			local g = T.spawn_projectile(V3(e.pos.x, e.pos.y, 1.6), nil, { name = c.item }, c.projectile_template, "manual_physics", V3(dx / d, dy / d, 0.3), throw_speed(a), nil, e, false, nil, 1, e.target, nil, nil, nil, "villains")
+			g.flight.land_pos = e.throw_at
 			g.flight.lands = false
-			for i = 1, #W.players do local p = W.players[i] if p.incoming and dist(p, e.target) < 5 then p.incoming[#p.incoming + 1] = { e = e, at = g.flight.hit_at + 1, seen = t, ground = g.flight.land_pos } end end
+			for i = 1, #W.players do local p = W.players[i] if p.incoming and sqrt((p.pos.x - e.throw_at.x) ^ 2 + (p.pos.y - e.throw_at.y) ^ 2) < 5 then p.incoming[#p.incoming + 1] = { e = e, at = g.flight.hit_at + 1, seen = t, ground = g.flight.land_pos } end end
 		end
-		if t >= e.throw_end then e.state, e.ready_at = "idle", t + entry(MDS.cooldowns[e.breed.name == "cultist_grenadier" and "cultist_grenadier_throw" or "grenadier_throw"]) end
+		if t >= e.throw_end then e.state, e.ready_at = "idle", e.throw_t + entry(MDS.cooldowns[e.breed.name == "cultist_grenadier" and "cultist_grenadier_throw" or "grenadier_throw"]) end
 	elseif t >= (e.ready_at or 0) and d < 32 and (d >= A.follow.min_distance_from_target or not los or t - (e.threw_at or -99) >= 5) and W.view(e.pos, e.target.pos) and opening("hazard") then
 		e.threw_at = t
 		local ev, x = nil, nil
@@ -680,6 +684,17 @@ function S.grenadier(e, t, dt, d, los)
 		table.sort(names)
 		ev = names[random(#names)]
 		e.state, e.thrown, e.throw_t, e.throw_end = "throw", false, t + a.throw_timings[ev], t + a.action_durations[ev]
+		-- where it goes is settled now, before the long wind-up: beside the target, led by as much as he moves while it flies (BtGrenadierFollowAction).
+		-- Dregs who find the way towards themselves throw well short, to cut it off
+		local F, w = A.follow, random() * 2 * pi
+		local reach = F.throw_position_distance
+		local tx, ty = e.target.pos.x, e.target.pos.y
+		if F.throw_position_distance_fwd and (cos(w) * (e.pos.x - tx) + sin(w) * (e.pos.y - ty)) / max(d, 0.1) > F.throw_position_distance_fwd_dot then reach = F.throw_position_distance_fwd end
+		local r, v = reach[1] + random() * (reach[2] - reach[1]), e.target.loc and e.target.loc.velocity_current
+		local fly = d / throw_speed(a)
+		tx, ty = tx + cos(w) * r + (v and v.x or 0) * fly, ty + sin(w) * r + (v and v.y or 0) * fly
+		if FL.on then tx, ty = FL.near(tx, ty) end
+		e.throw_at = V3(tx, ty, 0)
 	else walk(e, e.target.pos.x, e.target.pos.y, e.speed, dt, los and 20 or 10) end
 end
 local function spray(e, t, a, buff, range, half, liquid, every)

@@ -215,6 +215,38 @@ function FL.steer(p, dx, dy, flip)
 	return dx, dy
 end
 
+-- a pool of so many square metres poured out at x, y: which cells it covers and in what order, by the way it runs, so round corners and never through walls
+function FL.pool(x, y, area)
+	local want, c = max(1, floor(area * 4 + 0.5)), snap(x, y)
+	local rank, k, d = {}, 0, { [c] = 0 }
+	local q, dist, left = { [0] = { c } }, 0, 1
+	while left > 0 and k < want do
+		local list = q[dist]
+		for x = 1, list and #list or 0 do
+			local u = list[x]
+			left = left - 1
+			if not rank[u] and d[u] == dist then
+				k = k + 1
+				rank[u] = k
+				if k >= want then break end
+				local i, j, h = floor(u / R), u % R, H[u]
+				for a = i > 0 and -1 or 0, i < N - 1 and 1 or 0 do
+					for e = j > 0 and -1 or 0, j < R - 1 and 1 or 0 do
+						local v = u + a * R + e
+						if v ~= u and H[v] > 0 and abs(H[v] - h) <= RISE and (a == 0 or e == 0 or H[u + a * R] > 0 and H[u + e] > 0) then
+							local w = dist + ((a ~= 0 and e ~= 0) and 3 or 2)
+							if not d[v] or w < d[v] then d[v] = w q[w] = q[w] or {} local l = q[w] l[#l + 1] = v left = left + 1 end
+						end
+					end
+				end
+			end
+		end
+		q[dist] = nil
+		dist = dist + 1
+	end
+	return rank, k
+end
+
 ---------------------------------------------------------------- where things can appear
 -- the floor of ten metres of path, sorted by how far one walks from it: the game's three subgroups
 -- (main_path_settings.lua: up to 25, 50 and 75 m of walking). What lies further to the side than the plan shows is not there: a ring without

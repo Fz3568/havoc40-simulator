@@ -65,47 +65,109 @@ D.pick_zone = pick_zone
 SETMOD("scripts/extension_systems/weapon/actions/utilities/sweep_spline_exported", { new = function () return { position_and_rotation = function (_, _, p, r) return p, r end, delete = NOP } end })
 PhysicsWorld.start_reusing_sweep_tables, PhysicsWorld.stop_reusing_sweep_tables = NOP, NOP
 local Sweep = require("scripts/extension_systems/weapon/actions/action_sweep")
--- half-angle and reach of a swing, from its animation name and the weapon's own range modifier
-D.STEP_IN = 0.7                                              -- one steps towards the enemy one aims at; the others round it are hit only if they are close
-D.SWEEP_REACH = 2.1                                          -- metres from the body to the tip of an ordinary weapon: the first row, hardly ever the second
-local shape_of = {}
-local function swing_shape(a)
-	local s = shape_of[a]
+-- Swings are the game's own: every melee action names a file with the path its blade takes, frame by frame, seen from the eyes of whoever swings
+-- (content/characters/player/.../animations). Along it goes a box as long, wide and high as the weapon. Here the box is a row of points, and an enemy
+-- an upright cylinder as tall as his breed.
+D.STEP_IN = 0.7                                              -- one steps towards the enemy one aims at while swinging; the others are hit from where one stands
+local Heights = require("scripts/settings/breed/breed_settings").base_player_body_size_heights
+local WTS = require("scripts/settings/equipment/weapon_templates/weapon_templates")
+function D.eye(u) return u.breed and u.breed.name == "ogryn" and Heights.ogryn_sized or Heights.human_sized end
+local PITCH = pi / 36                                        -- how far one looks up or down, in steps of 5 degrees
+local blades = {}
+-- one swing (or one of its two blades): { n points in the order they pass: x to the right, y ahead, z above the floor, thickness }, and how far it reaches
+local function blade(tpl, a, index, step, eye)
+	local of = blades[a]
+	if not of then of = {} blades[a] = of end
+	local key = index * 1000 + step * 10 + (eye > 1.9 and 1 or 0)
+	local s = of[key]
 	if s then return s end
-	local n = (a.anim_event or "") .. " " .. (a.anim_event_3p or "")
-	local half
-	if n:find("stab") or n:find("poke") then half = 14 elseif n:find("diagonal") then half = 50 elseif n:find("down") or n:find("up") then half = 24 elseif n:find("left") or n:find("right") then half = 65 else half = 40 end
-	s = { half = half * pi / 180, reach = a.range_mod or 1, dir = n:find("left") and 1 or -1 }
-	shape_of[a] = s
+	s = { n = 0, x = {}, y = {}, z = {}, far = 0 }
+	of[key] = s
+	local sw = a.sweeps and a.sweeps[index]
+	if not sw then return s end
+	local box = a.weapon_box or tpl.weapon_box
+	local round = a.use_sphere_sweep
+	local long = round and 0 or 2 * box[3] * (a.range_mod or 1)
+	s.thick = round and a.sphere_radius or (box[1] * (a.width_mod or 1) + box[2] * (a.height_mod or 1)) / 2
+	local off = sw.anchor_point_offset or { 0, 0, 0 }
+	local cp, sp = cos(step * PITCH), sin(step * PITCH)
+	local M, times = require(sw.matrices_data_location), {}
+	for t in pairs(M) do if t >= (a.damage_window_start or 0) - 0.009 and t <= (a.damage_window_end or 9) + 0.009 then times[#times + 1] = t end end
+	table.sort(times)
+	local parts = round and 0 or max(1, math.ceil(long / 0.2))
+	local function add(m, o, k)                              -- k: between this frame and the one before
+		for i = 0, parts do
+			local l = parts > 0 and long * i / parts or 0
+			local function at(c) local here = m[12 + c] + m[8 + c] * l if o then here = here * (1 - k) + (o[12 + c] + o[8 + c] * l) * k end return here + off[c] end
+			local x, y, z = at(1), at(2), at(3)
+			y, z = y * cp - z * sp, y * sp + z * cp + eye
+			if z > 0 then
+				local j = s.n + 1
+				s.n, s.x[j], s.y[j], s.z[j] = j, x, y, z
+				s.far = max(s.far, sqrt(x * x + y * y))
+			end
+		end
+	end
+	for i = 1, #times do if i > 1 then add(M[times[i]], M[times[i - 1]], 0.5) end add(M[times[i]]) end
 	return s
 end
+local wide = {}
+local function body(b)                                       -- half the width of somebody one swings at
+	local r = wide[b.name]
+	if not r then r = b.half_extent_right and (b.half_extent_right + (b.half_extent_forward or b.half_extent_right)) / 2 or b.tags.monster and 0.7 or b.tags.ogryn and 0.5 or 0.25 wide[b.name] = r end
+	return r
+end
+local function touch(s, x, y, r, tall)                       -- which point of the swing touches somebody at x, y first
+	r = r + s.thick
+	local r2, X, Y, Z = r * r, s.x, s.y, s.z
+	for i = 1, s.n do local dx, dy = X[i] - x, Y[i] - y if dx * dx + dy * dy <= r2 and Z[i] <= tall then return i end end
+end
+local function look_step(u, aim)                             -- eyes on the upper body of the enemy one aims at
+	local d = aim and sqrt((aim.pos.x - u.pos.x) ^ 2 + (aim.pos.y - u.pos.y) ^ 2) or 2
+	return floor(atan2((aim and aim.breed.base_height or 1.7) * 0.8 - D.eye(u), max(d, 1)) / PITCH + 0.5)
+end
+-- how far a weapon's ordinary attacks reach, for whoever has to judge when to swing
+local reaches = {}
+function D.blade_reach(u)
+	local name = u.build.melee.template
+	local r = reaches[name]
+	if not r then
+		local tpl, sum, k = WTS[name], 0, 0
+		for id, a in pairs(tpl.actions) do if a.kind == "sweep" and a.sweeps and (id:find("light") or id:find("heavy")) and not id:find("push") then sum, k = sum + blade(tpl, a, 1, -2, D.eye(u)).far, k + 1 end end
+		r = k > 0 and sum / k or 3
+		reaches[name] = r
+	end
+	return r
+end
+D.blade, D.touch, D.body = blade, touch, body
 local function sweep_hits(self, a)
 	local u = self._player_unit
-	if u.sweep_action == self and u.sweep_t == self._weapon_action_component.start_t then return EMPTY_TABLE, 0 end
-	u.sweep_action, u.sweep_t = self, self._weapon_action_component.start_t
-	local s = swing_shape(a)
+	local index = self.h40_blade or 1
+	local start = self._weapon_action_component.start_t
+	if u.sweep_action ~= self or u.sweep_t ~= start then u.sweep_action, u.sweep_t, u.swept = self, start, {} end
+	if u.swept[index] then return EMPTY_TABLE, 0 end
+	u.swept[index] = true
 	local out, n = {}, 0
 	local px, py, fx, fy = u.pos.x, u.pos.y, u.face_x or 1, u.face_y or 0
-	local reach = s.reach * (W.cfg.sweep_reach or D.SWEEP_REACH)
-	local aim = u.target
+	local aim = u.target and u.target.breed and u.target or nil
+	local s = blade(self._weapon_template, a, index, look_step(u, aim), D.eye(u))
 	for i = 1, #W.enemies do
 		local e = W.enemies[i]
 		if HEALTH_ALIVE[e] then
 			local dx, dy = e.pos.x - px, e.pos.y - py
-			local d = sqrt(dx * dx + dy * dy)
-			local size = e.breed.tags.monster and 1.2 or e.breed.tags.ogryn and 0.5 or 0.25
-			if d - size <= (e == aim and reach + D.STEP_IN or reach) then
-				local ang = d < 0.6 and 0 or atan2(fx * dy - fy * dx, fx * dx + fy * dy)
-				if abs(ang) <= s.half + (d > 0 and size / max(d, 0.8) or 0) then
-					n = n + 1
-					out[n] = { unit = e, ang = ang * s.dir, d = d }
-				end
+			local d, r = sqrt(dx * dx + dy * dy), body(e.breed)
+			if d - r - s.thick <= s.far + (e == aim and D.STEP_IN or 0) then
+				local ahead, right = dx * fx + dy * fy, dx * fy - dy * fx
+				local tall = e.breed.base_height or 1.7
+				local at = touch(s, right, ahead, r, tall)
+				if not at and e == aim and d > 1 then local k = max(1, d - D.STEP_IN) / d at = touch(s, right * k, ahead * k, r, tall) end
+				if at then n = n + 1 out[n] = { unit = e, at = at, d = d } end
 			end
 		end
 	end
 	if n == 0 then return out, 0 end
 	if u.skill.melee_whiff > 0 and math.random() < u.skill.melee_whiff then return out, 0 end
-	table.sort(out, function (p, q) if p.ang ~= q.ang then return p.ang < q.ang end return p.unit.id < q.unit.id end)
+	table.sort(out, function (p, q) if p.at ~= q.at then return p.at < q.at end return p.unit.id < q.unit.id end)
 	for i = 1, n do
 		local h = out[i]
 		h.actor = actor(h.unit, pick_zone(u, h.unit, true, h.unit == aim))
@@ -115,6 +177,10 @@ local function sweep_hits(self, a)
 end
 Sweep._run_sweeps = function (self, _, _, _, _, a) return sweep_hits(self, a) end
 Sweep._run_sphere_sweeps = function (self, _, _, a) return sweep_hits(self, a) end
+do                                                           -- two blades in one swing: the game asks for each by its number
+	local overlap = Sweep._do_overlap
+	Sweep._do_overlap = function (self, t, p0, r0, p1, r1, last, a, index) self.h40_blade = index return overlap(self, t, p0, r0, p1, r1, last, a, index) end
+end
 
 ---------------------------------------------------------------- shots: rays and sphere sweeps
 -- `direction` already carries the weapon's spread and recoil as the game computed them; the agent adds its own aiming error

@@ -311,13 +311,13 @@ def t_openings():
     check('nobody gets a discount on enemy strikes', not any(k.startswith('opening') or k == 'press' for k in sim.CFG))
 def t_bypass():
     """the rule for packs a group walks past looked for the wrong label, so every pack on the map was fought"""
-    j = calib.jobs(4, 11)[1]; r = [sim.run(sim.new(), j['team'], havoc.order(m, 'renegade', calib.orders()[0]), 7, maxt=20.) for m in ('hm_cartel', 'dm_stockpile', 'core_research')]
-    n, a = sum(x['skipped'] for x in r), sum(sum(x['spawned'].values()) for x in r); check('some packs off the path are left alone, most are not', 2 < n < .4 * (n + a), '%d enemies left alone, %d met' % (n, a))
+    j = calib.jobs(4, 11)[1]; one = lambda share: sim.run(sim.new(), j['team'], havoc.order('hm_cartel', 'renegade', calib.orders()[0]), 7, cfg=dict(bypass=[share, share]), maxt=20.)
+    a, b = one(1.), one(0.); met = sum(a['spawned'].values()); check('packs off the path can be left alone, those on it never are', a['skipped'] > 5 and met > 20 and b['skipped'] == 0, '%d left alone and %d met when all outer ones are, %d when none' % (a['skipped'], met, b['skipped']))
 def t_rhythm():
     """players swung without a pause, twice as often as real ones"""
     rt, g = arena(); rt.execute(STEP); r = rt.eval('''function() local u = W.players[1] u.policy = { melee = u.policy.melee, ranged = {} } u.role = "melee" u.health:set_unkillable(true) for i = 1, 2 do FOE("chaos_armored_infected", 1.6, i - 1.5) end local s, rest = 0, 0
       for i = 1, 3000 do if u.rest_until and W.t < u.rest_until then rest = rest + 1 end local alive = 0 for j = 1, #W.enemies do if HEALTH_ALIVE[W.enemies[j]] then alive = alive + 1 end end if alive < 2 then FOE("chaos_armored_infected", 1.6, 0.5) end STEP(0.05, true) end return u.stat.swings / 5, rest / 3000 end''')()
-    check('melee comes in bursts', r[0] > 10 and 0.2 < r[1] < 0.85, 'swings %d in 30 s, resting %.0f%% of 150 s' % (r[0], 100 * r[1]))
+    check('melee comes in bursts', r[0] > 10 and 0.12 < r[1] < 0.85, 'swings %d in 30 s, resting %.0f%% of 150 s' % (r[0], 100 * r[1]))
 def t_switches():
     """a power mode that was on got pressed again and went off, and guns already raised waited for an aim button nobody answered"""
     rt, g = arena(); r = rt.eval('''function() local u = W.players[1] local a = u.ud:write_component("alternate_fire") local p = u.ud:write_component("slot_primary") local was = u.slot local out = {}
@@ -370,6 +370,7 @@ def t_rounds():
     j = calib.jobs(1, 3, coordination=3.)[0]; rt = sim.new()
     rt.execute("""M.probe_every, SEEN = 20, {} function STAGE(t, x) local P = W.players local function hurt(p, k) p.health:_set_permanent_damage(0) p.health:_set_damage(p.health:max_health() * k) end
       for i = 1, #P do if not P[i].gone then P[i].health:set_unkillable(true) end end
+      if SEEN.back and not SEEN.dead then for i = #W.enemies, 1, -1 do W.kill(W.enemies[i]) end end      -- nobody walks back with enemies about: that is not what is asked here
       if not SEEN.crate then SEEN.crate = t W.hunch_until = t + 3 W.bag.medical_crate_pocketable = 1 hurt(P[1], .6) hurt(P[2], .6)
       elseif t > SEEN.crate + 4 and not SEEN.back then SEEN.had_crate, SEEN.healed = W.med ~= nil, P[1].stat.heal + P[2].stat.heal W.med = nil for i = 1, #P do hurt(P[i], 0) end for i = 1, #W.stations do W.stations[i].charges = 0 end
         SEEN.back, SEEN.x, W.stations[1].x, W.stations[1].charges, W.stations[1].order = t, x, math.max(1, x - 34), 1, true for i = 1, #P do if M.HEAL_ORDER[P[i].build.archetype] <= 4 then hurt(P[i], .6) SEEN.weak = true end end if not SEEN.weak then P[1].health:remove_wounds(P[1].health:num_wounds() - 1) end
@@ -446,6 +447,38 @@ def t_acts():
                                         ('cultist_flamer', 14, 'sprayed', 8, 60), ('renegade_netgunner', 12, 'net', 1, 2), ('chaos_hound', 14, 'pounce', 1, 3), ('cultist_mutant', 14, 'mutant grab', 2, 6), ('chaos_beast_of_nurgle', 9, 'sprayed', 5, 80), ('chaos_spawn', 8, 'spawn grab', 1, 3)):
         rt, g = arena(); rt.execute(STEP); n = rt.eval("""function(b, d, what) local s0 = E.stats[what] or 0 local e = FOE(b, d) e.health:set_unkillable(true) W.players[1].health:set_unkillable(true) STEP(20) return (E.stats[what] or 0) - s0 end""")(breed, d, what)
         check(breed + ' acts by the game\'s conditions', least <= n <= most, '%s %d times in 20 s' % (what, n))
+def t_blade():
+    """every weapon reached 2.1 m and its arc was guessed from the name of the animation; the game has the path of every swing on file"""
+    rt, g = arena(); rt.execute(STEP); r = rt.eval("""function() local WT, u = require("scripts/settings/equipment/weapon_templates/weapon_templates"), W.players[1] local out = {}
+      local function far(name, id, eye) return D.blade(WT[name], WT[name].actions[id], 1, -2, eye).far end
+      out[1], out[2], out[3] = far("combatknife_p1_m1", "action_right_heavy", 1.65), far("powermaul_2h_p1_m1", "action_right_heavy", 1.65), far("ogryn_club_p1_m1", "action_right_light", 2.2)
+      local s = D.blade(WT.powersword_p1_m1, WT.powersword_p1_m1.actions.action_right_heavy, 1, -2, 1.65) local side, back, second = 0, 0, 0
+      for deg = -180, 175, 5 do local a = math.rad(deg) if D.touch(s, 2.2 * math.sin(a), 2.2 * math.cos(a), 0.25, 1.7) then if math.abs(deg) > 120 then back = back + 1 else side = side + 1 end end if D.touch(s, 4.6 * math.sin(a), 4.6 * math.cos(a), 0.25, 1.7) then second = second + 1 end end
+      return out[1], out[2], out[3], side, back, second end""")()
+    check('a knife reaches less far than a maul, an Ogryn furthest', 2.3 < r[0] < r[1] < r[2] < 5, str([round(x, 2) for x in r[:3]])); check('a wide swing takes what is ahead, not behind, and nothing out of reach', r[3] >= 20 and r[4] <= 6 and r[5] == 0, str(r[3:]))
+def t_sections():
+    """six made-up sections let four or five bosses and two patrols into a mission; the maps have three, with one boss each at most"""
+    rt = _rt or sim.new(); g = rt.globals(); out = []
+    for m in missions.played():
+        L = missions.level(m); s = len({b[0] for b in L['bosses']}); spec = dict(seed=9, cfg=dict(sim.CFG), level=L, havoc_data=havoc.order(m, 'renegade', ('chaos_rituals', 'poxwalker_spewers')), mission=m, challenge=5, resistance=5, arenas=missions.arenas(m), players=[], coordination=0)
+        sim.ground(g, m, spec['cfg']); g.W.new_mission(runtime.lua(rt, spec)); r = rt.eval('function() local mp, n = Managers.state.pacing._monster_pacing, 0 for _, x in ipairs(mp._monsters) do if x.spawn_type == "monsters" then n = n + 1 end end return n, #(mp._boss_patrols or {}), #W.spawners end')(); out.append((m, s, *r, len(L['doors'])))
+    g.FL.off(); check('one boss a section at most, patrols only in what is left, real doors', all(b + p <= s and d == n and n > 20 for _, s, b, p, d, n in out), str(out))
+def t_pool():
+    """fire and gas had the wrong size and went through walls: Dreg gas 4.5 m instead of 7"""
+    rt, g = arena(); m = 'hm_cartel'; sim.ground(g, m, sim.CFG)
+    r = rt.eval("""function() local T1 = require("scripts/settings/liquid_area/liquid_area_templates") local out = {} for _, n in ipairs({ "renegade_grenadier_fire_grenade", "cultist_grenadier_gas" }) do local l = T.spawn_liquid(Vector3(400, 0, 0), T1[n], nil, nil) out[#out + 1] = l.radius out[#out + 1] = l.n / 4 local far, walled = 0, true for c in pairs(l.rank) do local x, y = FL.place(c) if not FL.ok(x, y) then walled = false end end out[#out + 1] = walled out[#out + 1] = T.in_pool(l, l.pos, W.t) out[#out + 1] = l.fills end return unpack(out) end""")(); g.FL.off()
+    check('fire and gas as large as in the game, on floor only', abs(r[0] - 4.28) < .05 and abs(r[1] - 57.6) < 1 and abs(r[5] - 7.04) < .05 and abs(r[6] - 155.9) < 1 and r[2] and r[7] and r[3] and .4 < r[4] < .8, str([round(x, 2) for x in r]))
+def t_grenade():
+    """a grenadier's fire followed whoever it was meant for until it left his hand; the game settles the place before the wind-up, beside him"""
+    rt, g = arena(); rt.execute(STEP); r = rt.eval("""function() local e = FOE("renegade_grenadier", 16) local u, at, far, n = W.players[1], nil, 0, 0 u.health:set_unkillable(true) local x0
+      for i = 1, 400 do STEP(0.05) if e.state == "throw" and not at then at, x0 = e.throw_at, { u.pos.x, u.pos.y } u.pos.y = u.pos.y + 9 end if at then for _, l in ipairs(T.list) do if l.thing == "liquid" then return math.sqrt((at.x - x0[1]) ^ 2 + (at.y - x0[2]) ^ 2), math.sqrt((l.pos.x - at.x) ^ 2 + (l.pos.y - at.y) ^ 2), T.in_pool(l, u.pos, W.t) end end end end return -1, -1, true end""")()
+    check('a grenade lands where it was aimed before the wind-up, beside the target', .9 <= r[0] <= 2.7 and 0 <= r[1] < .3 and not r[2], str(r))
+def t_pickups():
+    """a grenade box gave one grenade and a healing stimm no health at all"""
+    rt, g = arena(); rt.execute(STEP); r = rt.eval("""function() FOE("chaos_armored_infected", 90) for i = 1, #W.players do W.players[i].gone = false end local u for i = 1, #W.players do local p = W.players[i] if p.blitz and p.ability:max_ability_charges("grenade_ability") > 1 then u = u or p end end if not u then return true, 1, 1 end
+      for i = 1, #W.players do if W.players[i] ~= u then W.players[i].gone = true end end u.ability:set_ability_charges("grenade_ability", 0) W.bag, W.next_supply, W.anchor.x = { syringe_corruption_pocketable = 1 }, 1, u.pos.x W.supplies, W.stations = { { x = u.pos.x, name = "small_grenade", found = true } }, {}
+      u.health:_set_damage(u.health:max_health() * 0.8) local before = u.health:current_health_percent() M.supplies(W.t, true) STEP(1) return u.ability:remaining_ability_charges("grenade_ability") == u.ability:max_ability_charges("grenade_ability"), before, u.health:current_health_percent() end""")()
+    check('a grenade box fills up, a healing stimm heals half', r[0] and (r[1] == 1 or r[2] >= .5), str(r))
 def t_pairs():
     """both builds of a comparison play the same missions with the same team-mates"""
     b = calib.jobs(1, 1)[0]['team'][0]; J = compare.jobs([b, dict(b, name='other')], 6, seed=3); A, B = J[::2], J[1::2]

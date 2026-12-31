@@ -79,6 +79,21 @@ def named(b, also=()):
                 l = I(o); v = b[o + 4:o + 4 + l].split(b'\0')[0]; o += 4 + (l + 3) // 4 * 4
                 if v.startswith(b'spawner_') or v in also: yield v.decode(), struct.unpack_from('<3f', b, 0xc0 + 96 * i + 32)
             elif kind: o += 4
+KEY = lambda s: murmur64(s) >> 32                            # how a setting's name is written in a .level file
+BOSS, DAEMONHOST = 0x58484F8486ADB9AF, 0xDF67A4C80E455786   # unit names (hashed): places for bosses (and captains), places for Daemonhosts
+def settings(b, i):
+    """a unit's own settings in a .level file: {name (hashed): value}, for those that differ from the unit's usual ones"""
+    import struct
+    I = lambda o: struct.unpack_from('<I', b, o)[0]; o = I(I(0x10) + 4 * i); out = {}
+    if not o: return out
+    n = I(o); o += 4
+    for _ in range(n):
+        k = I(o); path = [I(o + 4 + 4 * j) for j in range(k)]; o += 4 + 4 * k; kind = I(o); o += 4; v = None
+        if kind == 3: l = I(o); v = b[o + 4:o + 4 + l].split(b'\0')[0].decode('latin1'); o += 4 + (l + 3) // 4 * 4
+        elif kind == 2: v = struct.unpack_from('<f', b, o)[0]; o += 4
+        elif kind: v = I(o); o += 4
+        for x in path: out.setdefault(x, v)
+    return out
 def events(name):
     """scripted event -> the spawner groups it uses; a random event -> those of all it may pick"""
     f = paths.SOURCE + '/scripts/settings/terror_event/terror_event_templates/terror_events_%s.lua' % name
@@ -90,31 +105,39 @@ def events(name):
     return E
 def places(names=None):
     """What stands where on each map, as metres along its main path, added to data/levels/*.json: Medicae stations, rescue points, the named spawners
-    of the scripted events (with the metres to the side) and, from those, where the objectives are"""
+    of the scripted events (with the metres to the side) and, from those, where the objectives are; the places for bosses and Daemonhosts with the
+    section they belong to (one boss a section at most), and every hidden door enemies may come out of"""
     import math, statistics, struct
     from . import cool, missions
     for name in sorted(names or missions.HAVOC_MAPS):
-        f = os.path.join(paths.DATA, 'levels', name + '.json'); d = json.load(open(f)); found = {STATION: [], BEACON: []}; groups = {}; E = events(name); used = {g.encode() for G in E.values() for g in G}
+        f = os.path.join(paths.DATA, 'levels', name + '.json'); d = json.load(open(f)); found = {STATION: [], BEACON: []}; big = {BOSS: [], DAEMONHOST: []}; doors, kinds = [], set(); groups = {}; E = events(name); used = {g.encode() for G in E.values() for g in G}
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run([paths.DTMT, 'bundle', 'extract', '-i', '*.level', os.path.join(paths.GAME, 'bundle', '%016x' % murmur64(d['level'])), tmp], capture_output=True, check=False)
-            for g in os.listdir(tmp):
-                cool.breathe(); b = open(os.path.join(tmp, g), 'rb').read()
+            B = [open(os.path.join(tmp, g), 'rb').read() for g in os.listdir(tmp)]
+            for b in B:                                      # which units are doors: those that carry a spawner group somewhere
+                if b'spawner_' in b: kinds |= {struct.unpack_from('<Q', b, 0xc0 + 96 * i + 16)[0] for i in range(struct.unpack_from('<I', b, 8)[0]) if KEY('spawner_groups') in settings(b, i)}
+            for b in B:
+                cool.breathe()
                 for i in range(struct.unpack_from('<I', b, 8)[0]):      # 96 bytes a unit: id, name, position, rotation, scale
                     at = 0xc0 + 96 * i
                     if at + 96 > len(b): break
                     h = struct.unpack_from('<Q', b, at + 16)[0]
                     if h in found: found[h].append(struct.unpack_from('<3f', b, at + 32))
+                    elif h in big: big[h].append((int(settings(b, i).get(KEY('section'), 1)), struct.unpack_from('<3f', b, at + 32)))
+                    elif h in kinds: doors.append((bool(settings(b, i).get(KEY('exclude_from_pacing'))), struct.unpack_from('<3f', b, at + 32)))
                 for v, p in named(b, used): groups.setdefault(v, []).append(p)
         P = missions.level(name)['points']; L = missions.level(name)['length']
         def along(p):
             cool.breathe(); i = min(range(len(P)), key=lambda i: math.dist(P[i], p)); a, b = P[max(0, i - 2)], P[min(len(P) - 1, i + 2)]
             side = (b[0] - a[0]) * (p[1] - P[i][1]) - (b[1] - a[1]) * (p[0] - P[i][0]); return i * 2, math.dist(P[i][:2], p[:2]) * (1 if side >= 0 else -1), math.dist(P[i], p)
         d['stations'], d['beacons'] = (sorted(x for x, _, off in map(along, found[h]) if off < 60) for h in (STATION, BEACON))
+        for key, h in (('bosses', BOSS), ('daemonhosts', DAEMONHOST)): d[key] = sorted([s, x, round(y, 1)] for s, (x, y, off) in ((s, along(p)) for s, p in big[h]) if off < 60)
+        d['doors'] = sorted([x, round(y, 1)] for shut, (x, y, off) in ((shut, along(p)) for shut, p in doors) if off < 45 and not shut)
         A = {v: sorted(map(along, G)) for v, G in sorted(groups.items())}; d['spawners'] = {v: [[x, round(y, 1)] for x, y, off in a if off < 70] for v, a in A.items()}
         d['arenas'] = []                                     # spawners far off the path often match the wrong stretch of it: left out here
         for at, _, names_ in missions.ARENAS[name]:
             X = [x for e in names_ for g in E.get(e, ()) for x, _, off in A.get(g, ()) if off < 35]; d['arenas'].append(statistics.median(X) if X else None)
-        json.dump(d, open(f, 'w')); print('  %-14s %5.0f m  stations %s  rescue points %s  objectives %s (guessed %s)  %d spawner groups' % (name, L, d['stations'], d['beacons'], d['arenas'], [round(a[0] * L) for a in missions.ARENAS[name]], len(groups)), flush=True)
+        json.dump(d, open(f, 'w')); print('  %-14s %5.0f m  stations %s  rescue points %s  objectives %s (guessed %s)  %d spawner groups  boss places per section %s  %d doors' % (name, L, d['stations'], d['beacons'], d['arenas'], [round(a[0] * L) for a in missions.ARENAS[name]], len(groups), [sum(s == k for s, _, _ in d['bosses']) for k in sorted({s for s, _, _ in d['bosses']})], len(d['doors'])), flush=True)
 
 if __name__ == '__main__':
     places(sys.argv[2:]) if sys.argv[1:2] == ['places'] else extract(sys.argv[1:] or None)

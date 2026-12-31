@@ -26,7 +26,7 @@ local function area_step(a, dt, t)
 			local names = pass == 1 and a.ally or a.foe
 			for i = 1, #list do
 				local e = list[i]
-				local within = HEALTH_ALIVE[e] and dist(e.pos, a.pos) <= a.r
+				local within = HEALTH_ALIVE[e] and dist(e.pos, a.pos) <= a.r and (not a.sees or not FL.on or FL.sight(a.pos.x, a.pos.y, e.pos.x, e.pos.y))
 				if within and not a.inside[e] then
 					local ids = {}
 					for _, n in ipairs(names) do if e.buffs:is_valid_target(n) then local _, id = e.buffs:add_externally_controlled_buff(n, t, "owner_unit", a.owner) if id then ids[#ids + 1] = id end end end
@@ -95,7 +95,7 @@ end
 function Sp.cryptic_personal_force_field(position, _, _, owner, secs)
 	return area(position, owner, 0.5, secs or 8, { follow = owner, ally = {}, tick = function (a, t) owner.shield_t, owner.shield_area = t + 0.3, nil end })
 end
-function Sp.dauntless_banner(position) local s = TS.dauntless.abilities.banner.unit_settings local o = D.acting return area(position, o, 8, s.life_time, { ally = { s.banner_buff } }) end
+function Sp.dauntless_banner(position) local s = TS.dauntless.abilities.banner.unit_settings local o = D.acting return area(position, o, 1e4, s.life_time, { ally = { s.banner_buff }, sees = true }) end      -- it reaches whoever sees it, however far off
 function Sp.broker_stimm_field_crate_deployable(position, _, _, deployable, _, owner) local d = deployable.proximity_init_data return area(position, owner, deployable.proximity_check_params.proximity_radius, d.life_time, { ally = { d.buff_to_add } }) end
 require("scripts/extension_systems/weapon/actions/action_place_predicted_unit")._place_unit = function (self)
 	local u, name = D.acting, self._action_settings.unit_template_name
