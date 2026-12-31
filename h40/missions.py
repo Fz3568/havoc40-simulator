@@ -1,10 +1,11 @@
 """Mission data for the simulator: real path lengths and bends, plus each mission's scripted objective waves.
 
 The wave contents are the game's own terror events and run through the game's own terror-event manager. When they fire is
-level-flow data that is not readable offline, so ARENAS places them: (path fraction, seconds of objective work, events).
+level-flow data that is not readable offline. ARENAS: (guessed path fraction, seconds of objective work, events); the real place comes from the
+events' own spawners where they are known.
 Names are the game's: random groups pick one of their events, as the level flow does.
 """
-import json, math, os
+import base64, json, math, os, zlib
 from functools import lru_cache
 from . import paths
 
@@ -62,7 +63,20 @@ def level(name):
             if not ok: break
             reach = (j - i) * 2
         fwd.append(reach)
-    return dict(mission=name, length=total, segments=segments, sight_fwd=fwd, sight_back=fwd, points=[list(p) for p, _ in pts])
+    return dict(mission=name, length=total, segments=segments, sight_fwd=fwd, sight_back=fwd, points=[list(p) for p, _ in pts], stations=d.get('stations', []), beacons=d.get('beacons', []), spawners=d.get('spawners', {}), arenas=d.get('arenas', []))
 
+@lru_cache(None)
+def played():
+    """the maps whose real floor has been read; only these are played"""
+    return [m for m in HAVOC_MAPS if os.path.exists(f'{paths.DATA}/floors/{m}.json')]
+@lru_cache(8)
+def floor(name):
+    """columns, rows, heights, info of the real floor (h40/floors.py), or None"""
+    f = f'{paths.DATA}/floors/{name}.json'
+    if not os.path.exists(f): return None
+    d = json.load(open(f)); un = lambda k: zlib.decompress(base64.b64decode(d[k])); return d['n'], d['rows'], un('height'), un('info')
 def arenas(name):
-    return [dict(at=a, duration=d, events=e, name='%s_%d' % (name, i + 1)) for i, (a, d, e) in enumerate(ARENAS[name])]
+    """the objectives: where the spawners of their waves stand (h40.levels places), or the guessed share of the way for those without"""
+    L = level(name); at = [x / L['length'] if x and x > .08 * L['length'] else a for x, (a, _, _) in zip(L['arenas'] or [None] * 9, ARENAS[name])]
+    order = sorted(zip(at, ARENAS[name]), key=lambda t: t[0])   # as they come along the path
+    return [dict(at=min(.97, a), duration=d, events=e, name='%s_%d' % (name, i + 1)) for i, (a, (_, d, e)) in enumerate(order)]

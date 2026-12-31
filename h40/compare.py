@@ -1,6 +1,6 @@
 """Which build does better at Havoc 40?  Plays the same missions with each build in the same seat and compares the outcomes pairwise.
 
-   python -m h40.compare A.json B.json [C.json ...] [-n 60] [--skill 0] [--team-skill 0] [--coordination 0] [--team mates.json]
+   python -m h40.compare A.json B.json [C.json ...] [-n 60] [--skill 0] [--team-skill 0] [--coordination 0] [--drilled] [--team mates.json]
                          [--faction renegade|cultist|mixed] [--mutators rotten_armor,poxwalker_spewers] [--shards 6] [--local]
 
 A build is a JSON file (format: h40/builds.py), `mine` (the last logged run), `mine:<run id>`, or `community:<match>:<slot>`.
@@ -16,16 +16,17 @@ def load(ref):
         _, m, s = ref.split(':'); p = next(p for x in community.load()['matches'] if x['n'] == int(m) for p in x['players'] if int(p['slot']) == int(s)); b = builds.from_community(p); b['name'] = ref; return b
     if ref.startswith('mine'): b = builds.from_log(ref.partition(':')[2] or None); b['name'] = ref; return b
     raise SystemExit('unknown build ' + ref)
-def jobs(B, n, seed=1, skill=0., team_skill=0., coordination=0., mates=None, faction=None, mutators=None, maxt=3600., cfg=None):
-    """n missions for every build; mission k is the same for all of them. A build may bring its own "cfg" on top of the common one"""
+def jobs(B, n, seed=1, skill=0., team_skill=0., coordination=0., me=None, others=None, mates=None, faction=None, mutators=None, maxt=3600., cfg=None, maps=None):
+    """n missions for every build; mission k is the same for all of them. A build may bring its own "cfg" on top of the common one.
+    me, others: {handling, awareness, listening} of the seat under test and of the three team-mates, instead of the two skills and coordination"""
     r = random.Random(seed); T = calib.teams(); O = calib.orders(); out = []
     for k in range(n):
-        m = r.choice(T); mission = r.choice(missions.HAVOC_MAPS); order = havoc.order(mission, faction or r.choice(havoc.FACTIONS), tuple(mutators) if mutators else r.choice(O))
+        m = r.choice(T); mission = r.choice(maps or missions.played()); order = havoc.order(mission, faction or r.choice(havoc.FACTIONS), tuple(mutators) if mutators else r.choice(O))
         pool = [dict(b) for b in mates] if mates else [builds.from_community(p) for p in r.sample(m['players'], 4)]
-        for b in pool: b['skill'] = team_skill
+        for b in pool: b.update(others or dict(skill=team_skill))
         for i, b in enumerate(B):
-            me = dict(b, skill=skill); own = me.pop('cfg', None); same = [x for x in pool if x['archetype'] != me['archetype'] or x['archetype'] in ('psyker', 'veteran', 'dauntless', 'ogryn')]
-            out.append(dict(team=[me] + (same + pool)[:3], order=order, seed=5000 + seed * 1000 + k, coordination=coordination, maxt=maxt, cfg=dict(cfg or {}, **own) if own else cfg, tag=dict(config=i, k=k, match=-1)))
+            mine = dict(b, **(me or dict(skill=skill))); own = mine.pop('cfg', None); same = [x for x in pool if x['archetype'] != mine['archetype'] or x['archetype'] in ('psyker', 'veteran', 'dauntless', 'ogryn')]
+            out.append(dict(team=[mine] + (same + pool)[:3], order=order, seed=5000 + seed * 1000 + k, coordination=coordination, maxt=maxt, cfg=dict(cfg or {}, **own) if own else cfg, tag=dict(config=i, k=k, match=-1)))
     return out
 def row(r):
     p, mi = r['players'][0], max(.5, r['time'] / 60); S = lambda k: sum(q.get(k, 0) for q in r['players'])
@@ -52,11 +53,12 @@ def report(R, names):
 def main(argv):
     A = [a for a in argv if not a.startswith('-')]; opt = {}; B = []; it = iter(argv)
     for a in it:
-        if a == '--local': opt['local'] = True
+        if a in ('--local', '--drilled'): opt[a[2:]] = True
         elif a.startswith('-'): opt[a.lstrip('-').replace('-', '_')] = next(it)
         else: B.append(load(a))
     if len(B) < 2: raise SystemExit(__doc__)
     names = [b['name'] for b in B]; spec = dict(compare=B, names=names, n=int(opt.get('n', 60)), seed=int(opt.get('seed', 1)), skill=float(opt.get('skill', 0)), team_skill=float(opt.get('team_skill', 0)), coordination=float(opt.get('coordination', 0)))
+    if opt.get('drilled'): spec['me'] = spec['others'] = calib.DRILLED
     if opt.get('team'): spec['mates'] = json.load(open(opt['team'], encoding='utf-8'))
     if opt.get('faction'): spec['faction'] = opt['faction']
     if opt.get('mutators'): spec['mutators'] = opt['mutators'].split(',')

@@ -11,7 +11,7 @@ def arena(front=None):
     if _rt is None: _rt = sim.new()
     j = calib.jobs(1, 3)[0]; team = sim.prepare(_rt, ([dict(b, skill=0.) for b in ([] if not front else front if isinstance(front, list) else [front])] + j['team'])[:4]); o = havoc.parse(j['order']); spec = dict(seed=5, cfg=dict(sim.CFG, press=None, bypass=None, clutter=0), level=missions.level(o['mission']), havoc_data=j['order'], mission=o['mission'], challenge=5, resistance=5, arenas=[], players=team, coordination=0)
     g = _rt.globals(); g.W.new_mission(runtime.lua(_rt, spec)); g.M.setup(); return _rt, g
-STEP = '''function STEP(secs, think) local t0 = W.t W.dt = 0.05 while W.t - t0 < secs do W.t = math.floor((W.t + 0.05) * 20 + 0.5) / 20 if think then for i = 1, #W.players do A.think(W.players[i], 0.05, W.t) end end for i = 1, #W.players do PL.frame(W.players[i], 0.05, W.t) end E.update(0.05, W.t) T.update(0.05, W.t) W.sweep() end end
+STEP = '''function STEP(secs, think) local t0 = W.t W.dt = 0.05 while W.t - t0 < secs do W.breathe() W.t = math.floor((W.t + 0.05) * 20 + 0.5) / 20 W.side_system:pre_update(nil, 0.05, W.t) if think then for i = 1, #W.players do A.think(W.players[i], 0.05, W.t) end end for i = 1, #W.players do PL.frame(W.players[i], 0.05, W.t) end E.update(0.05, W.t) T.update(0.05, W.t) W.sweep() end end
 function FOE(breed, dx, dy) for i = 1, #W.players do local p = W.players[i] p.pos.x, p.pos.y = 60 + i * 0.01, i * 30 - 30 if i > 1 then p.gone = true end end return Managers.state.minion_spawn:spawn_minion(breed, Vector3(60 + dx, dy or 0, 0), Quaternion.identity(), 2, { optional_aggro_state = "aggroed", optional_target_unit = W.players[1] }) end'''
 def t_reach():
     """enemies were frozen between 5 and 7 m from their target"""
@@ -196,13 +196,13 @@ def t_chordclaw():
     """the Chordclaw stayed in the pocket on a boss, and struck whatever stood nearest instead of the elite beside it"""
     from h40 import community, builds
     p = next(p for m in community.havoc40(300) for p in m['players'] if builds.usable(p) and 'cryptic_chordclaw' in p['build']['talents']); rt, g = arena(builds.from_community(p)); rt.execute(STEP)
-    r = rt.eval('''function() local u = W.players[1] u.health:set_unkillable(true) u.sk.ability_sense, u.sk.ability_delay = 1, 0.1 for i = 2, #W.players do W.players[i].gone = true end local e = FOE("chaos_plague_ogryn", 3) u.pos.x, u.pos.y = W.anchor.x, 0 e.pos.x = u.pos.x + 3
+    r = rt.eval('''function() local u = W.players[1] u.health:set_unkillable(true) u.sk.ability_think = 0.1 for i = 2, #W.players do W.players[i].gone = true end local e = FOE("chaos_plague_ogryn", 3) u.pos.x, u.pos.y = W.anchor.x, 0 e.pos.x = u.pos.x + 3
       local n = u.stat.abilities STEP(12, true) local used = u.stat.abilities - n W.kill(e) W.sweep() local big = FOE("chaos_ogryn_executor", 4) FOE("chaos_newly_infected", 1.5) u.pos.x, u.pos.y = W.anchor.x, 0 big.pos.x = u.pos.x + 4 return used, A.prey(u, 5) == big end''')()
     check('the Chordclaw is for the boss and the Crusher', r[0] >= 2 and r[1], str(r))
 def t_medicae():
     """the Medicae skull healed people who stood, and lifted nobody out of a net"""
-    r = skull('local p = W.players[2] p.gone = false u.pos.x, p.pos.x, p.pos.y = W.anchor.x, W.anchor.x + 9, 0 local before = u.stat.blitzes PL.go_down(p, W.t) STEP(12, true) local up = not p.downed PL.disable(p, "netted", nil) STEP(12, true) return up, not p.disabled, u.stat.blitzes - before')
-    check('the Medicae skull gets up whoever is down or netted', r[0] and r[1] and r[2] >= 2, str(r))
+    r = skull('local p = W.players[2] p.gone = false u.pos.x, p.pos.x, p.pos.y = W.anchor.x, W.anchor.x + 9, 0 local before = u.stat.blitzes PL.go_down(p, W.t) STEP(6, true) local alone = p.downed local e = Managers.state.minion_spawn:spawn_minion("chaos_ogryn_bulwark", Vector3(W.anchor.x + 24, 0, 0), Quaternion.identity(), 2, { optional_aggro_state = "aggroed" }) e.speed = 0 e.health.health_depleted = function () return false end STEP(12, true) local up = not p.downed PL.disable(p, "netted", nil) STEP(12, true) return up, not p.disabled, u.stat.blitzes - before, alone')
+    check('the Medicae skull gets up whoever is down or netted, but not where a hand does as well', r[0] and r[1] and r[2] >= 2 and r[3], str(r))
 LIFT = 'veteran_combat_ability_revive_nearby_allies'
 def shouter(lift=True):
     """a community Veteran with the shout, with or without the talent that gets people up"""
@@ -220,7 +220,7 @@ def t_lift():
     for lift, dist in ((True, 4), (True, 12), (False, 4)):
         rt, g = arena(shouter(lift)); rt.execute(STEP)
         out.append(rt.eval("""function(dist) for i = 3, #W.players do W.players[i].gone = true end local u, p = W.players[1], W.players[2] u.pos.x, u.pos.y, p.pos.x, p.pos.y = W.anchor.x, 0, W.anchor.x + dist, 0
-          STEP(1) PL.go_down(p, W.t) local t0, up = W.t, nil u.sk.ability_hold = 1e6
+          STEP(1) PL.go_down(p, W.t) local t0, up = W.t, nil u.sk.ability_think = 1e6
           for i = 1, 30 do u.pos.x = W.anchor.x STEP(0.2, true) if not p.downed and not up then up = W.t - t0 end end
           return u.lifts and true or false, A.lift_reach(u) or 0, up or -1 end""")(dist))
     (a, ra, ta), (b, rb, tb), (c, rc, tc) = out
@@ -267,6 +267,31 @@ def t_kite():
       local speed, hops = way / (n * 0.1), (u.stat.dodges - d0) * 600 / n
       u.downed = false pack(6, 1) for i, e in ipairs(W.enemies) do e.pos.x, e.pos.y, e.speed = u.pos.x + 7.5, u.pos.y + i - 3, 0 end W.anchor.x = u.pos.x local d = E.dist(u, W.enemies[1]) u.hop_t = 1e9 STEP(1.5, true) return speed, hops, u.pos.x - W.anchor.x, n end""")()
     check('players keep moving in a crowd', r[0] > 2.6 and 10 <= r[1] <= 60 and r[3] == 60, '%.1f m/s, %.0f dodges a minute, %d steps' % (r[0], r[1], r[3])); check('nobody walks up to a pack', r[2] < 2.5, '%.1f m' % r[2])
+def t_smoke():
+    """smoke hid only whoever stood in it: now nobody sees through a cloud either, except those the game lets, and from inside it one sees out"""
+    rt, g = arena(); rt.execute(STEP)
+    r = rt.eval("""function() local u = W.players[1] local out = {} local function put(x) for i = #T.list, 1, -1 do T.list[i] = nil end T.smokes = {} if x then T.special.smoke_fog(Vector3(x, 0, 0), nil, nil, nil, u, { outer_radius = 5.5, inner_radius = 4.5, duration = 15, block_line_of_sight = true }) end STEP(0.5) end
+      local function look(breed, d, x) local e = FOE(breed, d) e.speed = 0 put(x) u.pos.x, u.pos.y, e.pos.x, e.pos.y, e.hidden, u.in_cover, e.hidden_t = 60, 0, 60 + d, 0, false, nil, 1e9 out[#out + 1] = E.sees(e, u, E.dist(e, u)) and "sees" or "blind" W.kill(e) W.sweep() end
+      look("renegade_gunner", 14, nil) look("renegade_gunner", 14, 67) look("renegade_gunner", 14, 74) look("renegade_gunner", 6.5, 60) look("renegade_gunner", 2.5, 60) look("renegade_captain", 14, 67) look("renegade_sniper", 14, 74) look("renegade_gunner", 14, 50) return table.concat(out, " ") end""")()
+    check('smoke blocks sight as in the game', r == 'sees blind sees blind sees sees blind sees', r)
+def saver(cls, *talents): return next(b for b in (builds.from_community(p) for m in calib.teams() for p in m['players'] if p['class'] == cls) if all(x in b['talents'] for x in talents))
+def t_dome():
+    """the Psyker's dome gave no toughness, never broke and was put on the nearest enemy"""
+    rt, g = arena(saver('psyker', 'psyker_combat_ability_force_field', 'psyker_sphere_shield', 'psyker_boost_allies_in_sphere')); rt.execute(STEP)
+    r = rt.eval("""function() for i = 3, #W.players do W.players[i].gone = true end local u, p = W.players[1], W.players[2] local function near() u.pos.x, u.pos.y, p.pos.x, p.pos.y = 60, 0, 63, 0 end near()
+      local a = T.special.psyker_force_field(Vector3(60, 0, 0), nil, nil, nil, u, "sphere") STEP(0.3) p.tough._toughness_damage = p.tough:max_toughness() local t0 = p.tough:remaining_toughness() STEP(2) local got = (p.tough:remaining_toughness() - t0) / p.tough:max_toughness()
+      W.cfg.press = { ranged = 0 } local e = FOE("renegade_rifleman", 20) near() e.speed = 0 local n = 0 while a.ends > W.t and n < 60 do n = n + 1 E.shooter = e local h = require("scripts/utilities/attack/hit_scan").raycast(nil, e.pos, Vector3(-1, 0, 0), 60) E.shooter = nil STEP(0.35) near() end W.kill(e) return got, n end""")()
+    check('the dome gives toughness', r[0] > 0.12, '%.0f%% in 2 s' % (100 * r[0])); check('the dome breaks after 20 hits', 18 <= r[1] <= 22, '%d' % r[1])
+def t_saves():
+    """shout, dome and smoke were kept for one's own trouble: a drilled group uses them before a friend goes down"""
+    out = []
+    for b in (shouter(), saver('psyker', 'psyker_combat_ability_force_field', 'psyker_sphere_shield')):
+        for save in (1, 0):
+            rt, g = arena(b); rt.execute(STEP)
+            out.append(rt.eval("""function(save) for i = 3, #W.players do W.players[i].gone = true end local u, p = W.players[1], W.players[2] u.co.save, u.sk.ability_think = save, 0.1 W.cfg.press = { melee = 0, elite = 0, ranged = 0 } p.health:set_unkillable(true)
+              STEP(0.5) p.health:remove_wounds(p.health:num_wounds() - 1) for i = 1, 1 do local e = Managers.state.minion_spawn:spawn_minion("chaos_newly_infected", Vector3(W.anchor.x + 11, 0, 0), Quaternion.identity(), 2, { optional_aggro_state = "aggroed" }) e.speed = 0 end
+              for i = 1, 25 do u.pos.x, u.pos.y, p.pos.x, p.pos.y = W.anchor.x, 0, W.anchor.x + 5.5, 0 u.tough._toughness_damage, p.tough._toughness_damage = 0, p.tough:max_toughness() p.fired_on = W.t STEP(0.2, true) if u.stat.abilities > 0 then local a for j = 1, #T.list do if T.list[j].thing == "area" then a = T.list[j] end end return i * 0.2, a and math.sqrt((a.pos.x - p.pos.x) ^ 2 + (a.pos.y - p.pos.y) ^ 2) or -1 end end return -1, -1 end""")(save))
+    check('the shout comes before a friend falls', out[0][0] > 0 and out[1][0] < 0, str(out[:2])); check('the dome goes up over a friend', out[2][0] > 0 and out[3][0] < 0 and 0 <= out[2][1] < 5, str(out[2:]))
 def t_hang_back():
     """whoever had just been picked up went straight back into the thick of it and died: on the last segment Veterans and Psykers now stay behind the others"""
     rt, g = arena(); rt.execute(STEP)
@@ -284,7 +309,8 @@ def t_openings():
     check('teamwork gives no discount on enemy strikes', sim.CFG['opening_coord'] == 0)
 def t_bypass():
     """the rule for packs a group walks past looked for the wrong label, so every pack on the map was fought"""
-    j = calib.jobs(4, 11)[1]; r = sim.run(sim.new(), j['team'], j['order'], j['seed'], maxt=240.); check('some packs off the path are left alone', r['skipped'] > 2, '%d enemies' % r['skipped'])
+    j = calib.jobs(4, 11)[1]; r = [sim.run(sim.new(), j['team'], havoc.order(m, 'renegade', calib.orders()[0]), 7, maxt=20.) for m in ('hm_cartel', 'dm_stockpile', 'core_research')]
+    n, a = sum(x['skipped'] for x in r), sum(sum(x['spawned'].values()) for x in r); check('some packs off the path are left alone, most are not', 2 < n < .4 * (n + a), '%d enemies left alone, %d met' % (n, a))
 def t_rhythm():
     """players swung without a pause, twice as often as real ones"""
     rt, g = arena(); rt.execute(STEP); r = rt.eval('''function() local u = W.players[1] u.policy = { melee = u.policy.melee, ranged = {} } u.role = "melee" u.health:set_unkillable(true) for i = 1, 2 do FOE("chaos_armored_infected", 1.6, i - 1.5) end local s, rest = 0, 0
@@ -304,6 +330,75 @@ def t_ritualist():
     """ritualists asked for the list of ritual shields and got nothing, which ended the mission"""
     rt, g = arena(); rt.execute(STEP); r = rt.eval('function() local e = FOE("cultist_ritualist", 12) e.bb.perception.aggro_state = "aggroed" STEP(4) return e.pos ~= nil end')()
     check('a ritualist without a shield does not stop the mission', r)
+def t_boss_shout():
+    """a shout staggers bosses for the 2.5 s the game forces on whoever its blow does not move"""
+    rt, g = arena(shouter()); rt.execute(STEP)
+    r = rt.eval("""function() for i = 2, #W.players do W.players[i].gone = true end local u, o = W.players[1], {} u.health:set_unkillable(true)
+      for i, b in ipairs({ "chaos_plague_ogryn", "chaos_beast_of_nurgle" }) do local e = FOE(b, 5) e.speed = 0 u.ability:set_ability_charges("combat_ability", 1) A.fire(u, u.combat, W.t) local best = 0
+        for k = 1, 20 do u.pos.x, u.pos.y, e.pos.x, e.pos.y = 60, 0, 65, 0 STEP(0.1, true) if e.staggered_until then best = math.max(best, e.staggered_until - W.t) end end o[i] = best W.kill(e) W.sweep() end return o[1], o[2] end""")()
+    check('the shout staggers bosses', min(r) > 1.8, '%.1f and %.1f s' % r)
+def t_taunt():
+    """shouts and taunts found no enemy at all: none was on the game's list of targets"""
+    b = next(builds.from_community(p) for m in calib.teams() for p in m['players'] if p['class'] == 'ogryn' and 'ogryn_taunt_shout' in builds.from_community(p)['talents'])
+    rt, g = arena(b); rt.execute(STEP)
+    r = rt.eval("""function() for i = 3, #W.players do W.players[i].gone = true end local u, p = W.players[1], W.players[2] u.health:set_unkillable(true) p.health:set_unkillable(true) local L = {} local function near() u.pos.x, u.pos.y, p.pos.x, p.pos.y = 60, 0, 66, 0 end near()
+      for i = 1, 6 do L[i] = Managers.state.minion_spawn:spawn_minion("chaos_ogryn_bulwark", Vector3(68, i - 3.5, 0), Quaternion.identity(), 2, { optional_aggro_state = "aggroed" }) end for i = 1, 20 do near() STEP(0.1) end
+      local function on(q) local n = 0 for i = 1, 6 do if L[i].target == q then n = n + 1 end end return n end local before = on(u) u.ability:set_ability_charges("combat_ability", 1) A.fire(u, u.combat, W.t) for i = 1, 20 do near() STEP(0.1, true) end return before, on(u), L[1].buffs:has_buff_id("taunted") and 1 or 0 end""")()
+    check('a taunt pulls enemies off a friend', r[1] >= 4 and r[1] > r[0], '%d of 6 on the Ogryn before, %d after' % (r[0], r[1]))
+def t_heal_order():
+    """the station went to whoever had lost the most health; now to the last segment first, then to those who can take the least"""
+    r = sim.new().eval("""function() local function P(c, hp, seg) return { build = { archetype = c }, health = { current_health_percent = function () return hp end, num_wounds = function () return seg end, max_wounds = function () return 3 end } } end
+      local function who(...) local p, why = M.next_patient({ ... }) return p and p.build.archetype or "nobody" end
+      return who(P("psyker", .5, 2), P("ogryn", 1, 1)), who(P("veteran", .3, 1), P("psyker", .9, 1)), who(P("ogryn", .2, 2), P("cryptic", .6, 2), P("veteran", .65, 2)), who(P("psyker", .9, 2), P("ogryn", .3, 2), P("adamant", .45, 2)), who(P("psyker", .8, 3), P("veteran", .9, 2), P("ogryn", .6, 3)) end""")()
+    check('stations go by who needs it most', r == ('ogryn', 'psyker', 'veteran', 'adamant', 'nobody'), str(r))
+def t_field_stops():
+    """nets, flames and vomit went straight through the Psyker's dome"""
+    rt, g = arena(); rt.execute(STEP)
+    r = rt.eval("""function() for i = 2, #W.players do W.players[i].gone = true end local u = W.players[1] u.health:set_unkillable(true) local e = FOE("renegade_netgunner", 12) local open = E.field_edge(e, u) local a = T.special.psyker_force_field(Vector3(60, 0, 0), nil, nil, nil, u, "sphere") STEP(0.2) u.pos.x, u.pos.y, e.pos.x, e.pos.y = 60, 0, 72, 0
+      local shut = E.field_edge(e, u) e.pos.x = 64 return open == nil, shut or -1, E.field_edge(e, u) == nil end""")()
+    check('a dome stops what comes from outside, not from inside', r[0] and 5 < r[1] < 7 and r[2], str(r))
+def t_leave():
+    """a group left with a horde in tow; now only an ordinary trickle horde may follow"""
+    rt, g = arena(); rt.execute(STEP)
+    r = rt.eval("""function() local o = {} local function with(...) for i = 1, #W.enemies do W.kill(W.enemies[i]) end W.sweep() for _, b in ipairs({ ... }) do for i = 1, b[2] do Managers.state.minion_spawn:spawn_minion(b[1], Vector3(W.anchor.x - 6, i % 5 - 2, 0), Quaternion.identity(), 2, { optional_aggro_state = "aggroed" }) end end return M.safe_to_leave(W.anchor.x) and "go" or "stay" end
+      return with({ "chaos_poxwalker", 8 }, { "chaos_ogryn_executor", 2 }), with({ "chaos_poxwalker", 20 }), with({ "chaos_poxwalker", 6 }, { "renegade_berzerker", 4 }), with({ "chaos_poxwalker", 6 }, { "renegade_gunner", 2 }), with({ "chaos_plague_ogryn", 1 }), with({ "renegade_netgunner", 1 }) end""")()
+    check('only a trickle horde is left behind', r == ('go', 'stay', 'stay', 'go', 'stay', 'stay'), str(r))
+def t_rounds():
+    """med crate, a station left behind, the rescue point and the objective, staged one after the other in half a minute of a real mission"""
+    j = calib.jobs(1, 3, coordination=3.)[0]; rt = sim.new()
+    rt.execute("""M.probe_every, SEEN = 20, {} function STAGE(t, x) local P = W.players local function hurt(p, k) p.health:_set_permanent_damage(0) p.health:_set_damage(p.health:max_health() * k) end
+      for i = 1, #P do if not P[i].gone then P[i].health:set_unkillable(true) end end
+      if not SEEN.crate then SEEN.crate = t W.hunch_until = t + 3 W.bag.medical_crate_pocketable = 1 hurt(P[1], .6) hurt(P[2], .6)
+      elseif t > SEEN.crate + 4 and not SEEN.back then SEEN.had_crate, SEEN.healed = W.med ~= nil, P[1].stat.heal + P[2].stat.heal W.med = nil for i = 1, #P do hurt(P[i], 0) end for i = 1, #W.stations do W.stations[i].charges = 0 end
+        SEEN.back, SEEN.x, W.stations[1].x, W.stations[1].charges, W.stations[1].order = t, x, math.max(1, x - 34), 1, true for i = 1, #P do if M.HEAL_ORDER[P[i].build.archetype] <= 4 then hurt(P[i], .6) SEEN.weak = true end end if not SEEN.weak then P[1].health:remove_wounds(P[1].health:num_wounds() - 1) end
+      elseif SEEN.back and t > SEEN.back + 14 and not SEEN.dead then SEEN.used = W.stations[1].charges == 0 SEEN.dead = t W.level.beacons = { x + 10, x + 60, x + 200 } PL.die(P[4], t) P[4].respawn_at = t
+      elseif SEEN.dead and t > SEEN.dead + 1 and not SEEN.work then SEEN.waits, SEEN.work = P[4].hogtied and P[4].pos.x - x or -1, t local a = W.arenas[W.next_arena] a.x = x W.start_arena(a)
+      elseif SEEN.work and W.worker then SEEN.busy = true end end""")
+    r = sim.run(rt, j['team'], j['order'], j['seed'], 3., maxt=32., probe=rt.globals().STAGE); s = rt.globals().SEEN
+    check('a med crate heals who stands by it', s.had_crate and s.healed > 0, '%s, %.0f health' % (s.had_crate, s.healed or 0)); check('the group goes back for a charge', bool(s.used), str(s.used))
+    check('the dead wait at the first rescue point more than 25 m ahead', 40 < (s.waits or 0) < 70, '%.0f m' % (s.waits or 0)); check('somebody is busy at the objective', bool(s.busy))
+def t_ways():
+    """on the real floor everybody gets round the walls to whomever he is after, and never leaves the ground"""
+    rt = sim.new(); L = missions.level('hm_cartel'); rt.execute('W.level.length = %f' % L['length']); rt.globals().FL.load(*missions.floor('hm_cartel'))
+    r = rt.eval("""function() math.randomseed(3) local got, off = 0, 0 for k = 1, 150 do local gx, gy = FL.near(20 + math.random() * (W.level.length - 40), (math.random() - .5) * 8) local x, y repeat x, y = gx + (math.random() - .5) * 60, (math.random() - .5) * 46 until x > 0 and x < W.level.length and FL.ok(x, y)
+      local goal, o = { pos = { x = gx, y = gy } }, { pos = { x = x, y = y } } W.t = k * 100 for i = 1, 600 do W.t = W.t + 0.05 local p = o.pos local d = math.sqrt((p.x - gx) ^ 2 + (p.y - gy) ^ 2) if d < 1 then got = got + 1 break end
+        local wx, wy = FL.way(o, gx, gy, goal) local l = math.max(.05, math.sqrt((wx - p.x) ^ 2 + (wy - p.y) ^ 2)) FL.put(p, p.x + (wx - p.x) / l * .2, p.y + (wy - p.y) / l * .2, 13) if not FL.ok(p.x, p.y) then off = off + 1 end end end FL.off() return got, off end""")()
+    check('everybody finds the way round the walls', r[0] == 150 and r[1] == 0, '%d of 150, %d steps off the floor' % r)
+def t_floor_fight():
+    """on the real floor a horde gets to somebody in a room, finds its places round him and strikes"""
+    rt, g = arena(); rt.execute(STEP); rt.execute('W.level.length = %f' % missions.level('hm_cartel')['length']); g.FL.load(*missions.floor('hm_cartel'))
+    r = rt.eval("""function() local u = W.players[1] for i = 2, #W.players do W.players[i].gone = true end u.health:set_unkillable(true) local px, py = FL.near(160, 0) local L = {} local function hold() u.pos.x, u.pos.y = px, py end hold()
+      for i = 1, 10 do local a = i / 10 * 6.283 L[i] = Managers.state.minion_spawn:spawn_minion("chaos_poxwalker", Vector3(px + math.cos(a) * 16, py + math.sin(a) * 16, 0), Quaternion.identity(), 2, { optional_aggro_state = "aggroed" }) end
+      for k = 1, 120 do hold() STEP(0.1) end local n, off = 0, 0 for i = 1, 10 do if E.dist(L[i], u) < 2.6 then n = n + 1 end if not FL.ok(L[i].pos.x, L[i].pos.y) then off = off + 1 end end FL.off() return n, off, E.stats["landed unanswered unseen"] or 0 end""")()
+    check('a horde fights on the real floor', r[0] >= 6 and r[1] == 0 and r[2] >= 20, '%d of 10 at him after 12 s, %d in a wall, %d blows' % r)
+def t_real_floor():
+    """a stretch of a mission on the real floor of three maps: the group fights its way on and nobody stands in a wall"""
+    for m in ('hm_cartel', 'dm_stockpile', 'core_research'): _on_floor(m)
+def _on_floor(m):
+    j = calib.jobs(1, 3)[0]; rt = sim.new(); rt.execute("""M.probe_every, SEEN = 10, { off = 0, n = 0 } function STAGE(t, x) local function see(p, who) SEEN.n = SEEN.n + 1 if not FL.ok(p.x, p.y) then SEEN.off, SEEN.who = SEEN.off + 1, who .. string.format(" %.1f %.1f", p.x, p.y) end end
+      for i = 1, #W.players do local p = W.players[i] if not p.gone then p.health:set_unkillable(true) see(p.pos, "player") end end for i = 1, #W.enemies do local e = W.enemies[i] if HEALTH_ALIVE[e] then see(e.pos, e.breed.name) end end SEEN.x = x end""")
+    r = sim.run(rt, j['team'], havoc.order(m, 'renegade', calib.orders()[0]), 5, maxt=130., probe=rt.globals().STAGE); s = rt.globals().SEEN; kills = sum(p['kills'] for p in r['players'])
+    check(m + ': nobody stands in a wall', s.off == 0, '%d of %d, %s' % (s.off, s.n, s.who)); check(m + ': the group fights its way on', kills > 10 and s.x > 40, '%d kills, %.0f m in 130 s' % (kills, s.x))
 def t_pairs():
     """both builds of a comparison play the same missions with the same team-mates"""
     b = calib.jobs(1, 1)[0]['team'][0]; J = compare.jobs([b, dict(b, name='other')], 6, seed=3); A, B = J[::2], J[1::2]

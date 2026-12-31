@@ -161,8 +161,8 @@ Quaternion.from_matrix4x4 = function () return Q(0, 0, 0, 1) end
 ffi.cdef [[ typedef struct { double x, y, z; } h40_vbox; typedef struct { double x, y, z, w; } h40_qbox; ]]
 local VB = ffi.metatype("h40_vbox", { __index = { unbox = function (b) return V(b.x, b.y, b.z) end, store = function (b, x, y, z) if type(x) == "number" then b.x, b.y, b.z = x, y, z else b.x, b.y, b.z = x.x, x.y, x.z end end } })
 local QB = ffi.metatype("h40_qbox", { __index = { unbox = function (b) return Q(b.x, b.y, b.z, b.w) end, store = function (b, x, y, z, w) if type(x) == "number" then b.x, b.y, b.z, b.w = x, y, z, w else b.x, b.y, b.z, b.w = x.x, x.y, x.z, x.w end end } })
-Vector3Box = function (x, y, z) if type(x) == "number" then return VB(x, y, z) elseif x == nil then return VB(0, 0, 0) end return VB(x.x, x.y, x.z) end
-QuaternionBox = function (x, y, z, w) if type(x) == "number" then return QB(x, y, z, w) elseif x == nil then return QB(0, 0, 0, 1) end return QB(x.x, x.y, x.z, x.w) end
+Vector3Box = setmetatable({ unbox = function (b) return b:unbox() end, store = function (b, ...) return b:store(...) end }, { __call = function (_, x, y, z) if type(x) == "number" then return VB(x, y, z) elseif x == nil then return VB(0, 0, 0) end return VB(x.x, x.y, x.z) end })
+QuaternionBox = setmetatable({ unbox = function (b) return b:unbox() end, store = function (b, ...) return b:store(...) end }, { __call = function (_, x, y, z, w) if type(x) == "number" then return QB(x, y, z, w) elseif x == nil then return QB(0, 0, 0, 1) end return QB(x.x, x.y, x.z, x.w) end })
 Matrix4x4Box = PROXY("Matrix4x4Box")
 
 ---------------------------------------------------------------- natives on the lua standard tables

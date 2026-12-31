@@ -61,6 +61,22 @@ Broadphase.query = function (b, pos, radius, out, names)
 	return n
 end
 local function dist2(a, b) local dx, dy = a.x - b.x, a.y - b.y return sqrt(dx * dx + dy * dy) end
+-- a Psyker's shield stops it, and wears down: so many hits, counted a moment apart
+local function stopped(p, side)
+	local a = p.shield_area
+	if a and a.holds and side <= 0.6 and W.t >= (a.hurt_ok or 0) then a.hurt_ok, a.holds = W.t + a.gap, a.holds - 1 if a.holds <= 0 then a.ends = W.t end end
+	return true
+end
+-- nets, flames and vomit from outside end at a force field as well (bt_shoot_net_action, spewer_vomit_cone.lua, flamer.lua); these do not wear it down.
+-- Answers how far from the sender they get, or nil if nothing is in the way
+local function field_edge(e, p)
+	if (p.shield_t or 0) <= W.t then return nil end
+	local a = p.shield_area
+	if not a then return max(0.5, dist2(e.pos, p.pos) - 1) end      -- a field worn on the body
+	local d = dist2(e.pos, a.pos)
+	return d > a.r and d - a.r or nil
+end
+E.field_edge = field_edge
 -- a shot at a player: misses if spread, or the aim lagging behind a moving target, carries it past the body
 local HitScan = require("scripts/utilities/attack/hit_scan")
 local player_ray = HitScan.raycast
@@ -80,7 +96,7 @@ HitScan.raycast = function (pw, position, direction, max_distance, ...)
 		if HEALTH_ALIVE[p] then
 			local dx, dy = p.pos.x - e.pos.x, p.pos.y - e.pos.y
 			local along = dx * direction.x + dy * direction.y
-			if along > 0 and along <= (max_distance or 100) and W.visible_between(e.pos.x, p.pos.x) and not (along > 7 and (p.in_cover or e.hidden)) and not ((p.shield_t or 0) > W.t and (not p.shield_area or dist2(e.pos, p.shield_area.pos) > p.shield_area.r)) then
+			if along > 0 and along <= (max_distance or 100) and W.view(e.pos, p.pos) and not (along > 7 and (p.in_cover or e.hidden)) and not ((p.shield_t or 0) > W.t and (not p.shield_area or dist2(e.pos, p.shield_area.pos) > p.shield_area.r) and stopped(p, abs(dx * direction.y - dy * direction.x))) then
 				local side = abs(dx * direction.y - dy * direction.x)
 				local w = p.breed.name == "ogryn" and 0.55 or 0.34
 				if side <= w and abs(direction.z * along) <= 0.75 then n = n + 1 local h = { distance = along, position = p.pos, normal = V3(0, 0, 1), actor = D.actor(p, "torso") } h[1], h[2], h[3], h[4] = h.position, h.distance, h.normal, h.actor out[n] = h end
@@ -205,9 +221,11 @@ end
 -- passes most of the outer ones by without ever meeting them (cfg.bypass: share of the packs of ring two and three left alone).
 local function left_alone(e)
 	local b = W.cfg.bypass
+	if not b or e.source ~= "roamer_pacing" then return false end
 	local y = abs(e.pos.y)
-	if not b or e.source ~= "roamer_pacing" or y < 6.5 then return false end
-	local p = b[y < 10.5 and 1 or 2]
+	local ring = FL.on and FL.sub(e.pos.x, e.pos.y) or y < 6.5 and 1 or y < 10.5 and 2 or 3      -- on real floor by the way there, round the walls
+	if ring < 2 then return false end
+	local p = b[ring - 1]
 	local h = math.sin(floor(e.pos.x / 7) * 12.9898 + (e.pos.y > 0 and 78.233 or 37.719) + (W.spec.seed or 0) % 1000 * 0.7312) * 43758.5453      -- the same for a whole pack
 	return h - floor(h) < p
 end
@@ -223,15 +241,9 @@ function W.on_spawn(e)
 	end
 end
 
----------------------------------------------------------------- melee slots round each player (sizes and distances are the game's slot settings)
+---------------------------------------------------------------- the places round each player are the game's (slots.lua)
 local SLOT = require("scripts/settings/slot/slot_type_settings")
-local function slot_kind(e) return e.breed.tags.monster and "large" or e.breed.tags.ogryn and "medium" or "normal" end
-local WIDTH = { normal = 2 * pi / 9, medium = 2 * pi / 8 * 1.3, large = 2 * pi / 5 }      -- the angle each kind of slot takes up
 local function turn(a) return (a + pi) % (2 * pi) - pi end
-function E.release(e)
-	local p = e.slot_of
-	if p then p.ring_n = p.ring_n - 1 e.slot_of, e.slot_ang = nil, nil p.slots.num_occupied_slots = p.ring_n end
-end
 -- Where a player makes a stand. The game disables slots that are off the walkable floor or overlap the slots of a neighbour, so
 -- somebody with a wall, a doorway or friends at the back is only reached from the front. How often a player finds such a spot is skill.
 local function stand(p, t)
@@ -252,53 +264,9 @@ local function stand(p, t)
 	local away = p.arc and p.arc < 3 and abs(turn(dir - p.arc_dir)) > 1.7
 	if not p.arc or ox * ox + oy * oy > 49 or away and random() < 0.25 then
 		p.stand_x, p.stand_y, p.arc_dir = p.pos.x, p.pos.y, dir
-		p.arc = random() < (p.sk and p.sk.position or 0.5) and rad(65 + 45 * random()) or pi
+		p.arc = not FL.on and random() < (p.sk and p.sk.position or 0.5) and rad(65 + 45 * random()) or pi
 	end
 	if p.arc >= 3 then p.arc_dir = dir end
-	-- friends standing close take away the slots between them
-	p.nmates = 0
-	p.mate_ang = p.mate_ang or {}
-	for i = 1, #W.players do
-		local o = W.players[i]
-		if o ~= p and not o.gone then
-			local dx, dy = o.pos.x - p.pos.x, o.pos.y - p.pos.y
-			local d = sqrt(dx * dx + dy * dy)
-			if d < 3.7 and d > 0.1 then p.nmates = p.nmates + 1 p.mate_ang[p.nmates] = atan2(dy, dx) end
-		end
-	end
-end
-local function open(p, a)                                    -- can anything stand at this angle?
-	if p.arc and p.arc < 3 and abs(turn(a - p.arc_dir)) > p.arc then return false end
-	for i = 1, p.nmates or 0 do if abs(turn(a - p.mate_ang[i])) < 0.6 then return false end end
-	return true
-end
-local function into_arc(p, a)
-	if not p.arc or p.arc >= 3 then return a end
-	local d = turn(a - p.arc_dir)
-	return p.arc_dir + max(-p.arc, min(p.arc, d))
-end
-local function take_slot(e, p, ang)                          -- the nearest free one, as the game's search does
-	local k = e.slot_kind or slot_kind(e)
-	e.slot_kind = k
-	local w = WIDTH[k]
-	ang = into_arc(p, ang)
-	for n = 0, 10 do
-		local a = ang + (n % 2 == 0 and 1 or -1) * floor((n + 1) / 2) * 0.62
-		local ok = open(p, a)
-		if ok then
-			for i = 1, #W.enemies do
-				local o = W.enemies[i]
-				if o.slot_of == p and o ~= e and abs(turn(a - o.slot_ang)) < (w + WIDTH[o.slot_kind]) * 0.48 then ok = false break end
-			end
-		end
-		if ok then
-			e.slot_of, e.slot_ang = p, a
-			p.ring_n = p.ring_n + 1
-			p.slots.num_occupied_slots = p.ring_n
-			return true
-		end
-	end
-	return false
 end
 
 ---------------------------------------------------------------- walking
@@ -307,9 +275,23 @@ local function walk(e, tx, ty, speed, dt, stop)
 	local dx, dy = tx - p.x, ty - p.y
 	local d = sqrt(dx * dx + dy * dy)
 	stop = stop or 0.05
-	if d <= stop then e.speed_now = 0 return d end
-	local s = min(speed * dt * (e.slow or 1), d - stop)
-	p.x, p.y = p.x + dx / d * s, max(-13.5, min(13.5, p.y + dy / d * s))
+	if d <= stop and not (FL.on and stop < 3 and d > 1 and not FL.clear(p.x, p.y, tx, ty)) then e.speed_now = 0 return d end
+	local s = min(speed * dt * (e.slow or 1), max(0, d - stop))
+	if FL.on then                                            -- round the corner, if it is to somebody or to a place next to him
+		local tg = e.target
+		if tg and tg.pos and (tx - tg.pos.x) ^ 2 + (ty - tg.pos.y) ^ 2 < 64 then
+			local wx, wy, round = FL.way(e, tx, ty, tg)
+			if round then
+				local ax, ay = wx - p.x, wy - p.y
+				local l = max(0.05, sqrt(ax * ax + ay * ay))
+				s = speed * dt * (e.slow or 1)
+				FL.put(p, p.x + ax / l * s, p.y + ay / l * s, 13.5)
+				e.speed_now = s / dt
+				return d
+			end
+		end
+	end
+	FL.put(p, p.x + dx / d * s, p.y + dy / d * s, 13.5)
 	e.speed_now = s / dt
 	return d - s
 end
@@ -321,16 +303,22 @@ local function dist(a, b) local dx, dy = a.pos.x - b.pos.x, a.pos.y - b.pos.y re
 E.dist = dist
 -- walls, pillars and railings: beyond a few metres any enemy is out of sight part of the time (cfg.clutter), for both sides
 local function sees(e, p, d)
+	-- smoke: whoever stands in it is seen from 5 m only, and nobody sees through the thick of a cloud; what is at arm's length needs no eyes
+	if #T.smokes > 0 and d > 3 and not e.breed.ignore_smoke_fog_los then
+		local sharp = e.breed.ignore_detection_los_modifiers
+		if d > 5 and not sharp and (p.smoke_t or 0) > W.t or T.fogged(e, p, sharp) then return false end
+	end
+	if FL.on and d > 1.6 and not FL.sight(e.pos.x, e.pos.y, p.pos.x, p.pos.y) then return false end
 	if d <= 7 then return true end
-	if e.hidden or p.in_cover or (p.smoke_t or 0) > W.t then return false end
+	if e.hidden or p.in_cover then return false end
 	-- off the main path means a side room: no view down the corridor from there until one is level with it
-	if abs(e.pos.y) > 6 and abs(e.pos.x - p.pos.x) > 9 and e.bb.perception.aggro_state ~= "aggroed" then return false end
-	return W.visible_between(e.pos.x, p.pos.x)
+	if not FL.on and abs(e.pos.y) > 6 and abs(e.pos.x - p.pos.x) > 9 and e.bb.perception.aggro_state ~= "aggroed" then return false end
+	return W.view(e.pos, p.pos)
 end
 E.sees, W.enemy_sees = sees, sees
 local function clutter(e, t)
 	if t >= (e.hidden_t or 0) then
-		local c = W.cfg.clutter or 0
+		local c = FL.on and W.cfg.clutter_floor or W.cfg.clutter or 0      -- with real walls only what the floor plan does not show
 		e.hidden = random() < c
 		e.masked = e.hidden and random() < 0.4               -- a player can lean out for an angle; an enemy just stands there
 		e.hidden_t = t + 1 + 2.5 * random()
@@ -356,7 +344,7 @@ end
 local function choose_target(e, t)
 	local old = e.target
 	e.target = select_target(e, t)
-	if e.target ~= old then E.release(e) e.bb.perception.target_changed_t, e.bb.perception.previous_target_unit = t, old end
+	if e.target ~= old then SL.detach(e) e.bb.perception.target_changed_t, e.bb.perception.previous_target_unit = t, old end
 	e.bb.perception.target_unit = e.target
 	return e.target
 end
@@ -370,7 +358,7 @@ local function check_stagger(e, t)
 		e.staggered_until = t + st.duration
 		local dir = st.direction:unbox()
 		local l = min(3, st.length or 1) * (e.breed.tags.ogryn and 0.5 or 0.9) * (e.breed.tags.monster and 0 or 1)
-		if Vector3.length_squared(dir) > 0 then e.pos.x, e.pos.y = e.pos.x + dir.x * l, max(-13.5, min(13.5, e.pos.y + dir.y * l)) end
+		if Vector3.length_squared(dir) > 0 then FL.put(e.pos, e.pos.x + dir.x * l, e.pos.y + dir.y * l, 13.5) end
 		E.interrupt(e, "stagger")
 		if e.shield then e.shield:set_blocking(false) end
 	elseif e.staggered_until and t >= e.staggered_until then
@@ -389,7 +377,7 @@ function E.interrupt(e, why)
 	e.state = "stagger"
 end
 
--- An opening is not always an attack. Doorways, ledges, furniture, bodies in the way, detours and hesitation are not in this arena;
+-- For everything but the melee of ordinary enemies: an opening is not always an attack. Doorways, ledges, furniture, bodies in the way, detours and hesitation are not in this arena;
 -- cfg.press says how often an enemy that could strike really does (melee, elite, boss, ranged, hazard = grenades and flames, grab). Fitted to the
 -- health real rank-40 players lose and to what costs them that health (h40/calib.py).
 -- A better player gives fewer openings, and so does a group that covers each other's backs (cfg.opening_skill / opening_coord).
@@ -424,6 +412,8 @@ function E.start_attack(e, m, target, t)
 	e.attack = { m = m, a = a, ev = ev, times = list, i = 1, ends = max(t + dur / speed, list[#list] + 0.27), sp = sp, target = target, override = a.attack_override_damage_data and a.attack_override_damage_data[ev], started = t }
 	e.state = "attack"
 	face(e, target)
+	SL.did(e, m.name, t)
+	if a.moving_attack then SL.lock(e, true) end             -- it keeps its place while it strikes on the move
 	if a.attack_intensities then AttackIntensity.add_intensity(target, a.attack_intensities) end
 	AttackIntensity.set_attacked(target)
 	if target.incoming then target.incoming[#target.incoming + 1] = { e = e, at = list[1], attack = e.attack, seen = t } end
@@ -432,7 +422,7 @@ function E.start_attack(e, m, target, t)
 	end
 	count("swing " .. e.breed.name)
 end
-function E.end_attack(e) local a = e.attack if a and a.locked and ALIVE[a.target] then AttackIntensity.remove_attacked_melee(a.target) end e.attack = nil e.state = "idle" end
+function E.end_attack(e) local a = e.attack if a and a.a.moving_attack then SL.lock(e, false) end if a and a.locked and ALIVE[a.target] then AttackIntensity.remove_attacked_melee(a.target) end e.attack = nil e.state = "idle" end
 local function run_attack(e, t, dt)
 	local k = e.attack
 	local tg = k.target
@@ -562,6 +552,7 @@ function S.netgunner(e, t, dt, d, los)
 			local aside = abs(ox * ny - oy * nx) / max(0.5, sqrt(nx * nx + ny * ny))
 			if dodging then Dodge.sucessful_dodge(tg, e, "ranged", ty, e.breed) count("net dodged")
 			elseif aside > 1.1 then count("net missed")
+			elseif field_edge(e, tg) then count("net stopped by a field")
 			elseif HEALTH_ALIVE[tg] and not tg.disabled and not tg.downed and dist(e, tg) < a.max_net_distance + 2 and sees(e, tg, dist(e, tg)) then PL.disable(tg, "netted", e) end
 		end
 	elseif t >= (e.ready_at or 0) then
@@ -616,7 +607,7 @@ function S.mutant(e, t, dt, d, los)
 			e.v = min(a.charge_speed_max, a.charge_speed_min + (a.charge_speed_max - a.charge_speed_min) * s / a.charge_max_speed_at)
 			if not e.locked then e.dx, e.dy = (tg.pos.x - e.pos.x) / max(d, .1), (tg.pos.y - e.pos.y) / max(d, .1) end
 			if d < (a.close_distance or 5) and Dodge.is_dodging(tg, "incapacitating_grab") then e.locked = true end      -- seen dodging up close: it can no longer turn
-			e.pos.x, e.pos.y = e.pos.x + e.dx * e.v * dt, max(-13.5, min(13.5, e.pos.y + e.dy * e.v * dt))
+			FL.put(e.pos, e.pos.x + e.dx * e.v * dt, e.pos.y + e.dy * e.v * dt, 13.5)
 			e.speed_now = e.v
 			local nd = dist(e, tg)
 			if tg.incoming then
@@ -641,7 +632,7 @@ function S.mutant(e, t, dt, d, los)
 		if not tg or not HEALTH_ALIVE[tg] or tg.downed or tg.disabled ~= "mutant_charged" then if tg then PL.release(tg, e) end e.holding, e.state, e.ready_at = nil, "miss", t + 1.5 return end
 		e.pos.x, e.pos.y = tg.pos.x + 0.5, tg.pos.y
 		if e.smash[e.smash_i] and t >= e.grab_t + e.smash[e.smash_i] then e.smash_i = e.smash_i + 1 strike(e, tg, a.damage_profile, power_of(a), a.damage_type) end
-		if e.holding and t >= e.throw_at then PL.release(tg, e, "thrown") tg.pos.y = max(-10, min(10, tg.pos.y + (random() < .5 and -6 or 6))) e.holding, e.state, e.ready_at = nil, "miss", t + a.after_throw_taunt_duration end
+		if e.holding and t >= e.throw_at then PL.release(tg, e, "thrown") FL.put(tg.pos, tg.pos.x, tg.pos.y + (random() < .5 and -6 or 6), 10) e.holding, e.state, e.ready_at = nil, "miss", t + a.after_throw_taunt_duration end
 	elseif e.state == "miss" then if t >= e.ready_at then e.state = "idle" end
 	elseif t >= (e.ready_at or 0) and los and not e.target.disabled and not e.target.downed and not opening("grab", e.target) then e.ready_at = t + 1 + 1.5 * random()
 	elseif t >= (e.ready_at or 0) and los and not e.target.disabled and not e.target.downed then
@@ -666,7 +657,7 @@ function S.bomber(e, t, dt, d, los)
 		e.judged = true
 		local tg = e.target
 		local k = 7 / max(d, 0.5)
-		e.pos.x, e.pos.y = tg.pos.x + (e.pos.x - tg.pos.x) * k, max(-13, min(13, tg.pos.y + (e.pos.y - tg.pos.y) * k))
+		FL.put(e.pos, tg.pos.x + (e.pos.x - tg.pos.x) * k, tg.pos.y + (e.pos.y - tg.pos.y) * k, 13)
 		if tg.stat then tg.stat.kills, tg.stat.specials = tg.stat.kills + 1, tg.stat.specials + 1 end
 		e.credited = true
 		count("burster dealt with")
@@ -708,7 +699,7 @@ local function spray(e, t, a, buff, range, half, liquid, every)
 		if HEALTH_ALIVE[p] and not p.gone then
 			local dx, dy = p.pos.x - e.pos.x, p.pos.y - e.pos.y
 			local d = sqrt(dx * dx + dy * dy)
-			if d < range and W.visible_between(e.pos.x, p.pos.x) and not (p.in_cover and d > 4) then
+			if d < range and W.view(e.pos, p.pos) and not (p.in_cover and d > 4) and not field_edge(e, p) then
 				local ang = abs(atan2(e.ax * dy - e.ay * dx, e.ax * dx + e.ay * dy))
 				if ang * max(d, 1) < half and not Dodge.is_dodging(p, "ranged") and p.buffs:is_valid_target(buff) then p.buffs:add_internally_controlled_buff(buff, t, "owner_unit", e) count("sprayed") end
 			end
@@ -726,7 +717,8 @@ function S.flamer(e, t, dt, d, los)
 		e.ax, e.ay = e.ax + (tx - e.ax) * k, e.ay + (ty - e.ay) * k
 		if t >= e.next_spray then e.next_spray = t + a.sphere_cast_frequency spray(e, t, a, a.on_hit_buff, 12, 0.55) end
 		if t >= e.spray_end then
-			if d < 14 then T.spawn_liquid(V3(e.pos.x + e.ax * min(d, 11), e.pos.y + e.ay * min(d, 11), 0), a.liquid_area_template, nil, e, 12) end
+			local far = min(d, 11, field_edge(e, e.target) or 11)
+			if d < 14 then T.spawn_liquid(V3(e.pos.x + e.ax * far, e.pos.y + e.ay * far, 0), a.liquid_area_template, nil, e, 12) end
 			e.state, e.ready_at = "idle", t + range_of(a.shoot_cooldown and entry(a.shoot_cooldown) or { 1, 1.5 })
 		end
 	elseif t >= (e.ready_at or 0) and los and d < 11 and not opening("hazard", e.target) then e.ready_at = t + 1 + 1.5 * random()
@@ -755,14 +747,14 @@ function S.beast(e, t, dt, d, los)
 		if t >= e.aim_until then e.state, e.spray_end, e.next_spray = "spray", t + a.attack_duration, t if e.target.incoming then e.target.incoming[#e.target.incoming + 1] = { e = e, at = t + 0.2, seen = t - 0.5, burst = true, flame = true } end end
 	elseif e.state == "spray" then
 		if t >= e.next_spray then e.next_spray = t + a.sphere_cast_frequency spray(e, t, a, a.on_hit_buff, 12, 1.6) end
-		if t >= e.spray_end then T.spawn_liquid(V3(e.pos.x + e.ax * min(d, 10), e.pos.y + e.ay * min(d, 10), 0), a.liquid_area_template, nil, e, 25) e.state, e.ready_at = "idle", t + 4 + random() * 3 end
+		if t >= e.spray_end then local far = min(d, 10, field_edge(e, e.target) or 10) T.spawn_liquid(V3(e.pos.x + e.ax * far, e.pos.y + e.ay * far, 0), a.liquid_area_template, nil, e, 25) e.state, e.ready_at = "idle", t + 4 + random() * 3 end
 	elseif e.state == "swallow" then
 		local tg = e.holding
 		local c = A.consume
 		if not tg or tg.downed or tg.disabled ~= "consumed" or not HEALTH_ALIVE[tg] then if tg then PL.release(tg, e) end e.holding, e.state = nil, "idle" return end
 		tg.pos.x, tg.pos.y = e.pos.x, e.pos.y
 		if t >= e.next_bite then e.next_bite = t + 1 strike(e, tg, c.damage_profile, power_of(c), c.damage_type) end
-		if e.holding and t >= e.spit_at then PL.release(tg, e, "thrown") tg.pos.y = max(-10, min(10, tg.pos.y + 5)) e.holding, e.state, e.eat_ready = nil, "idle", t + 25 end
+		if e.holding and t >= e.spit_at then PL.release(tg, e, "thrown") FL.put(tg.pos, tg.pos.x, tg.pos.y + 5, 10) e.holding, e.state, e.eat_ready = nil, "idle", t + 25 end
 	elseif los and d < 11 and d > 3 and t >= (e.ready_at or 0) then e.state, e.aim_until = "aim", t + 0.5
 	elseif d < 2.8 and t >= (e.eat_ready or 0) and random() < 0.03 and not e.target.disabled and e.target.buffs:has_buff_id("chaos_beast_of_nurgle_hit_by_vomit") and not Dodge.is_dodging(e.target, "incapacitating_grab") then PL.disable(e.target, "consumed", e) e.holding, e.state, e.next_bite, e.spit_at = e.target, "swallow", t + 1, t + 12
 	else return "melee" end
@@ -775,7 +767,7 @@ function S.plague_ogryn(e, t, dt, d, los)
 			e.v = min(a.charge_speed_max, a.charge_speed_min + (a.charge_speed_max - a.charge_speed_min) * (s - 1.9) / a.charge_max_speed_at)
 			if not e.locked then e.dx, e.dy = (e.target.pos.x - e.pos.x) / max(d, .1), (e.target.pos.y - e.pos.y) / max(d, .1) end
 			if d < 4 and Dodge.is_dodging(e.target, "melee") then e.locked = true end
-			e.pos.x, e.pos.y = e.pos.x + e.dx * e.v * dt, max(-13.5, min(13.5, e.pos.y + e.dy * e.v * dt))
+			FL.put(e.pos, e.pos.x + e.dx * e.v * dt, e.pos.y + e.dy * e.v * dt, 13.5)
 			for i = 1, #W.players do local p = W.players[i] if HEALTH_ALIVE[p] and not p.gone and not e.charge_hit[p] and dist(e, p) < (Dodge.is_dodging(p, "melee") and 1.2 or a.collision_radius) then e.charge_hit[p] = true strike(e, p, a.damage_profile, a.power_level, a.damage_type) PL.knock(p, 0.9) end end
 			if not e.warned and d < e.v and e.target.incoming then e.warned = true e.target.incoming[#e.target.incoming + 1] = { e = e, at = t + max(0, d - 2) / e.v, seen = t - 1 } end
 			if (e.target.pos.x - e.pos.x) * e.dx + (e.target.pos.y - e.pos.y) * e.dy < -1 or s > 7 then e.state, e.ready_at, e.charge_ready = "miss", t + 1.5, t + 12 + random() * 8 end
@@ -831,44 +823,38 @@ local function update_range(e, t, d, los)
 end
 
 ---------------------------------------------------------------- one enemy, one tick
+-- Whether it strikes, and with what, is decided by the game's rules (SL.pick): from a standstill only at somebody who is within reach and not
+-- getting away, on the move only with a place of its own. Bosses, captains and the gunmen's rifle butts still take their chance (cfg.press).
 local function melee(e, t, dt, d)
 	local tg = e.target
 	if e.state == "attack" then return run_attack(e, t, dt) end
-	if not e.slot_of then
-		if d < 7 then
-			if not take_slot(e, tg, atan2(e.pos.y - tg.pos.y, e.pos.x - tg.pos.x)) then            -- full: wait behind the front row
-				-- the game's queue distance for its slot type; further rows stand behind the first one
-				local half = tg.arc or pi
-				local dist_q = SLOT[e.slot_kind or slot_kind(e)].queue_distance
-				local row, used = 0, tg.queue_n or 0
-				while used >= half * 2 * (dist_q + row * 0.75) / 0.8 do used = used - floor(half * 2 * (dist_q + row * 0.75) / 0.8) row = row + 1 end
-				tg.queue_n = (tg.queue_n or 0) + 1
-				local a = into_arc(tg, atan2(e.pos.y - tg.pos.y, e.pos.x - tg.pos.x) + ((e.id * 7) % 11 - 5) * 0.02)
-				dist_q = dist_q + row * 0.75
-				walk(e, tg.pos.x + cos(a) * dist_q, tg.pos.y + sin(a) * dist_q, e.speed, dt, 0.1)
-				return
-			end
-		else walk(e, tg.pos.x + (e.id % 5 - 2) * 0.8, tg.pos.y + (e.id % 9 - 4) * 0.7, e.speed, dt, 1) return end
-	end
-	local sl = SLOT[e.slot_kind].distance
-	local sx, sy = tg.pos.x + cos(e.slot_ang) * sl, tg.pos.y + sin(e.slot_ang) * sl
-	local gap = sqrt((sx - e.pos.x) ^ 2 + (sy - e.pos.y) ^ 2)
-	if gap > 7.5 or not open(tg, e.slot_ang) then                 -- it ran off, or the spot is blocked now: after it, then a new spot
-		E.release(e)
-		walk(e, tg.pos.x, tg.pos.y, e.speed, dt, sl)
-		return
-	end
-	if t >= (e.next_try or 0) then
-		local near = d <= sl + 0.55
+	local slotted = SL.enemy(e)
+	SL.search(e, true)
+	local pc = e.bb.perception
+	pc.target_speed_away, pc.target_distance_z = SL.speed_away(e, tg), 0
+	local to = slotted and e.dest or nil
+	if SL.chooses(e) then
+		if (e.range == "melee" or not e.by_range) and t >= (e.look_at or 0) then
+			local close = to and (to.x - tg.pos.x) ^ 2 + (to.y - tg.pos.y) ^ 2 < 9      -- on its way right to somebody it looks all the time, else four times a second
+			e.look_at = close and t or t + 0.25
+			local m = SL.pick(e, t)
+			local share = m and W.cfg.press and W.cfg.press[e.breed.tags.elite and "elite" or "melee"]      -- for tests and diagnosis only
+			if m and (not share or random() < share) then return E.start_attack(e, m, tg, t) end
+		end
+	elseif t >= (e.next_try or 0) then
+		local boss = e.breed.tags.monster or e.kind == "captain"
+		local near = d <= SLOT[e.slot_ext and e.slot_ext.use_slot_type or "normal"].distance + 0.55
 		local kind = near and "melee" or "moving_melee"
 		local list = near and e.moves.stand or e.moves.move
-		if (near or d < 4.2) and #list > 0 and (not e.breed.attack_intensity_cooldowns or AttackIntensity.minion_can_attack(e, e.breed.attack_intensity_cooldowns[kind] and kind or "melee", tg)) then
+		if (near or d < 4.2 and (not slotted or e.bb.slot.has_slot)) and (boss or pc.target_speed_away <= 0.4) and #list > 0 and (not e.breed.attack_intensity_cooldowns or AttackIntensity.minion_can_attack(e, e.breed.attack_intensity_cooldowns[kind] and kind or "melee", tg)) then
 			local m = pick_move(list, near and d or 0, e)
-			if m then if opening((e.breed.tags.monster or e.kind == "captain") and "boss" or e.breed.tags.elite and "elite" or "melee", tg) then return E.start_attack(e, m, tg, t) end e.next_try = t + 0.5 + 1.2 * random() return walk(e, sx, sy, e.speed, dt, 0.15) end
+			if m and (not boss or opening("boss", tg)) then return E.start_attack(e, m, tg, t) end
+			if m then e.next_try = t + 0.5 + 1.2 * random() end
 		end
-		e.next_try = t + 0.1
+		if t >= (e.next_try or 0) then e.next_try = t + 0.1 end
 	end
-	walk(e, sx, sy, e.speed, dt, 0.15)
+	if to then walk(e, to.x, to.y, SL.pace(e, to, d), dt, 0.15)
+	else walk(e, tg.pos.x, tg.pos.y, SL.pace(e, tg.pos, d), dt, slotted and 4.5 or 1.6) end      -- no place yet: not on top of anybody
 end
 local function shooter(e, t, dt, d, los)
 	if e.state == "cool" and t >= e.cool_until then e.state = "idle" end
@@ -911,7 +897,9 @@ end
 function E.update(dt, t)
 	local tick = floor(t / dt + 0.5)
 	local list = W.enemies
-	for i = 1, #W.players do local p = W.players[i] p.queue_n = 0 if not p.gone then stand(p, t) end end
+	for i = 1, #W.players do local p = W.players[i] if not p.gone then stand(p, t) end end
+	SL.update(dt, t)
+	if tick % 2 == 0 then SL.apart(dt * 2) end
 	for i = 1, #list do
 		local e = list[i]
 		if HEALTH_ALIVE[e] then
@@ -961,8 +949,12 @@ function E.update(dt, t)
 							if e.gun and (d > 6 or e.state == "aim" or e.state == "shoot") and los then e.pref = 8 shooter(e, t, dt, d, los) else e.state = e.attack and "attack" or "idle" melee(e, t, dt, d) end
 						elseif e.gun then
 							update_range(e, t, d, los)
-							if e.range == "melee" then melee(e, t, dt, d) else if e.slot_of then E.release(e) end shooter(e, t, dt, d, los) end
-						else melee(e, t, dt, d) end
+							e.by_range = true
+							if e.range == "melee" then melee(e, t, dt, d) else SL.search(e, false) shooter(e, t, dt, d, los) end
+						else
+							if e.breed.combat_range_data then update_range(e, t, d, los) e.by_range = true end
+							melee(e, t, dt, d)
+						end
 					end
 				end
 			end
@@ -974,7 +966,7 @@ function W.on_remove(e)
 	if old_remove then old_remove(e) end
 	if e.holding then PL.release(e.holding, e, "killed") e.holding = nil end
 	if e.minion then
-		if e.slot_of then E.release(e) end
+		SL.drop(e)
 		if e.attack and e.attack.locked and ALIVE[e.attack.target] then AttackIntensity.remove_attacked_melee(e.attack.target) end
 		if (e.kind == "bomber" or e.kind == "spewer") and not e.blown then local a = Actions[e.breed.name].explode E.blow(e, a.explosion_template) end
 	end

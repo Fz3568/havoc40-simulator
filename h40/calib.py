@@ -9,15 +9,21 @@ def orders():
     return [('armored_infected', 'rotten_armor')] * 71 + [('armored_infected', 'poxwalker_spewers')] * 38 + [('poxwalker_spewers', 'rotten_armor')] * 28 + [('chaos_rituals', 'poxwalker_spewers')] * 25 + [('armored_infected', 'chaos_rituals')] * 23 + [('chaos_rituals', 'rotten_armor')] * 15
 def teams():
     return [m for m in community.havoc40(300) if len(m['players']) == 4 and all(builds.usable(p) for p in m['players'])]
-def jobs(n, seed=1, skill=None, coordination=0., only=None, **kw):
-    """skill: one value for everybody, or {'mean': m, 'sd': s} to draw each player's; only: a class every team must have"""
+def jobs(n, seed=1, skill=None, coordination=0., only=None, maps=None, **kw):
+    """skill: one value for everybody, or {'mean': m, 'sd': s} to draw each player's; only: a class every team must have; maps: play these, each
+    equally often, whatever map a team really had. Otherwise a team plays its own map if its floor has been read, or any that has"""
     r = random.Random(seed); ms = [m for m in teams() if not only or any(p['class'] == only for p in m['players'])]; O = orders(); out = []
     for i in range(n):
-        m = r.choice(ms); mis = m['mission'] if m['mission'] in missions.HAVOC_MAPS else r.choice(missions.HAVOC_MAPS)
+        m = r.choice(ms); mis = maps[i % len(maps)] if maps else m['mission'] if m['mission'] in missions.played() else r.choice(missions.played())
         team = [builds.from_community(p) for p in m['players']]
-        for b in team: b['skill'] = r.gauss(skill['mean'], skill['sd']) if isinstance(skill, dict) else (skill or 0.)
-        out.append(dict(team=team, order=havoc.order(mis, r.choice(havoc.FACTIONS), r.choice(O)), seed=1000 + i, tag=dict(match=m['n'], result=m['result'], mission=mis, skill=[b['skill'] for b in team]), coordination=r.gauss(coordination['mean'], coordination['sd']) if isinstance(coordination, dict) else coordination, **kw))
+        co = r.gauss(coordination['mean'], coordination['sd']) if isinstance(coordination, dict) else coordination
+        for b in team:                                       # good hands and a good eye go together about half the way
+            if isinstance(skill, dict): h, a = r.gauss(0, 1), r.gauss(0, 1); b['handling'], b['awareness'] = skill['mean'] + skill['sd'] * h, skill['mean'] + skill['sd'] * (.5 * h + .75 ** .5 * a)
+            else: b['handling'] = b['awareness'] = skill or 0.
+            b['listening'] = co
+        out.append(dict(team=team, order=havoc.order(mis, r.choice(havoc.FACTIONS), r.choice(O)), seed=1000 + i, tag=dict(match=m['n'], result=m['result'], mission=mis, skill=[b['handling'] for b in team]), coordination=co, **kw))
     return out
+DRILLED = dict(handling=.1, awareness=.65, listening=1.5)     # everybody in a group that shares its knowledge and listens: ordinary hands, a better eye
 KEYS = ('damage', 'on_elites', 'on_specials', 'on_lesser', 'on_monsters', 'melee_damage', 'ranged_damage', 'other_damage', 'kills', 'elites', 'specials', 'lesser', 'damage_taken', 'downed', 'deaths', 'disabled', 'abilities', 'blitzes', 'dodges', 'hits_taken')
 REAL = {'damage': 'all_damage', 'on_elites': 'elite_damage', 'on_specials': 'special_damage', 'on_lesser': 'lesser_damage', 'on_monsters': 'boss_damage', 'melee_damage': 'melee_damage', 'ranged_damage': 'ranged_damage', 'kills': 'total_kills', 'elites': 'elite_kills', 'specials': 'special_kills', 'lesser': 'lesser_kills', 'damage_taken': 'damage_taken', 'downed': 'downed', 'deaths': 'deaths', 'abilities': 'ability_uses'}
 def real_rows():

@@ -8,7 +8,8 @@ are; read it first. This file is about how to work on it without breaking it or 
 - Python 3.13 with `lupa`, Git (its OpenSSL is used), and the GitHub CLI `gh`, signed in with write access to the repository.
 - The key: environment `H40_KEY`, or a file, by default `<work folder>/key.txt` (`H40_KEY_FILE` moves it). GitHub holds the same key as the
   secret `H40_KEY` and never shows it again.
-- The work folder holds everything written while running: `D:/h40sim-work` if there is a D drive, else `work/`. `H40_WORK` moves it.
+- The work folder holds everything written while running: `h40sim-work` two folders above the repository if it exists,
+  else `work/`. `H40_WORK` moves it.
 - `data/` in plain form, opened from `data.bin` with the key: `python -c "from h40 import vault; vault._untar(vault.unseal(open(vault.BLOB,'rb').read()), vault.paths.DATA)"`.
 - Only for running missions on your own computer: the game's Lua scripts (`H40_SOURCE`, commit as in `.github/workflows/sim.yml`).
 
@@ -29,7 +30,7 @@ argument: put the spec into a file and pass `'@file.json'`.
 5. Put the new numbers into the README, limits included.
 
 A run of 120 missions takes 5 to 10 minutes on 12 machines. `"configs"` in the spec may hold several settings, each played on the same
-missions, with `"cfg": {...}` overriding `CFG` in `h40/sim.py`, and `"only": "cryptic"` for teams that have a certain class; `python diag/pairs.py <folder>` compares two of them mission by mission.
+missions, with `"cfg": {...}` overriding `CFG` in `h40/sim.py`, `"only": "cryptic"` for teams that have a certain class, and `"maps": ["hm_cartel", ...]` to play only certain maps, each equally often; `python diag/pairs.py <folder>` compares two of them mission by mission.
 
 ## Rules
 

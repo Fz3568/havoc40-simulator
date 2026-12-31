@@ -47,11 +47,37 @@ T.area = area
 ---------------------------------------------------------------- units the game's code asks to be spawned
 T.special = {}
 local Sp = T.special
+T.smokes = {}
 function Sp.smoke_fog(position, _, _, _, owner, tpl)
 	local mod = owner and owner.buffs and owner.buffs:stat_buffs().smoke_fog_duration_modifier or 1
 	local names = {}
 	if tpl.in_fog_buff_template_name then names[1] = tpl.in_fog_buff_template_name end
-	return area(position, owner, tpl.outer_radius or tpl.inner_radius or 6, (tpl.duration or 15) * mod, { ally = names, tick = function (a, t) for i = 1, #W.players do local p = W.players[i] if dist(p.pos, a.pos) <= a.r then p.smoke_t = t + 0.3 end end end })
+	local a = area(position, owner, tpl.outer_radius or tpl.inner_radius or 6, (tpl.duration or 15) * mod, { ally = names, tick = function (a, t) for i = 1, #W.players do local p = W.players[i] if a.thick and dist(p.pos, a.pos) <= a.r then p.smoke_t = t + 0.5 end end end })
+	-- the Sister's cloud hides somebody only with the talent for it
+	local rule = tpl.block_line_of_sight_special_rule
+	if tpl.block_line_of_sight or rule and owner and owner.talent and owner.talent:has_special_rule(rule) then a.thick = tpl.inner_radius or 4.5 T.smokes[#T.smokes + 1] = a end
+	return a
+end
+-- does an enemy have to look through the thick of a smoke cloud? As the game asks it: out of the cloud he stands in he sees, except the few breeds
+-- with sharper eyes, whom that does stop.
+function T.fogged(e, p, from_inside)
+	local S = T.smokes
+	local ex, ey = e.pos.x, e.pos.y
+	local tx, ty = p.pos.x - ex, p.pos.y - ey
+	local l2 = max(1e-6, tx * tx + ty * ty)
+	for i = #S, 1, -1 do
+		local a = S[i]
+		if W.t >= a.ends or a.born > W.t then table.remove(S, i)
+		else
+			local dx, dy, r2 = a.pos.x - ex, a.pos.y - ey, a.thick * a.thick
+			if dx * dx + dy * dy < r2 then if from_inside then return true end
+			else
+				local k = min(1, (dx * tx + dy * ty) / l2)
+				if k > 0 then local cx, cy = dx - k * tx, dy - k * ty if cx * cx + cy * cy < r2 then return true end end
+			end
+		end
+	end
+	return false
 end
 local PF = TS.psyker
 local function find(tbl, key, depth) if type(tbl) ~= "table" or depth > 4 then return end if tbl[key] then return tbl end for _, v in pairs(tbl) do local r = find(v, key, depth + 1) if r then return r end end end
@@ -59,7 +85,12 @@ local shield_settings = find(PF, "sphere_duration", 0) or { duration = 17.5, sph
 function Sp.psyker_force_field(position, _, _, _, owner, shape, _, settings)
 	local sphere = shape == "sphere" or owner and owner.talent and owner.talent:has_special_rule("psyker_sphere_shield")
 	local secs = settings and settings.duration or sphere and shield_settings.sphere_duration or shield_settings.duration
-	return area(position, owner, sphere and 6 or 4, secs, { ally = {}, tick = function (a, t) for i = 1, #W.players do local p = W.players[i] if dist(p.pos, a.pos) <= a.r then p.shield_t, p.shield_area = t + 0.3, a end end end })
+	-- Telekine Dome with "Sanctuary": toughness for everybody inside, and less toughness damage for a while once it ends
+	local kind = sphere and owner and owner.talent and owner.talent:has_special_rule("psyker_boost_allies_in_sphere")
+	local a = area(position, owner, sphere and 6 or 4, secs, { ally = kind and { "psyker_boost_allies_in_sphere_buff" } or {}, tick = function (a, t) for i = 1, #W.players do local p = W.players[i] if dist(p.pos, a.pos) <= a.r then p.shield_t, p.shield_area = t + 0.3, a end end end,
+		done = function (a) if kind then for i = 1, #W.players do local p = W.players[i] if HEALTH_ALIVE[p] and dist(p.pos, a.pos) <= a.r then p.buffs:add_internally_controlled_buff("psyker_boost_allies_in_sphere_end_buff", W.t, "owner_unit", owner) end end end end })
+	a.holds, a.gap = sphere and shield_settings.sphere_health or shield_settings.health or 20, shield_settings.damage_cooldown or 0.33
+	return a
 end
 function Sp.cryptic_personal_force_field(position, _, _, owner, secs)
 	return area(position, owner, 0.5, secs or 8, { follow = owner, ally = {}, tick = function (a, t) owner.shield_t, owner.shield_area = t + 0.3, nil end })
@@ -80,6 +111,48 @@ function A.fallen(u, reach)                                   -- a friend who is
 			if not busy then return p end
 		end
 	end
+end
+-- Who of the others is about to go down, and how badly: that is what shout, dome and smoke are for as well.
+local function shot_at(p, t) return t - (p.fired_on or -9) < 0.8 end
+A.shot_at = shot_at
+function A.in_need(u, reach, bullets)
+	local best, bs, under = nil, 0, 0
+	for i = 1, #W.players do
+		local p = W.players[i]
+		if p ~= u and not p.gone and not p.lifted_at and E.dist(u, p) < reach then
+			local s = 0
+			if p.downed then s = bullets and 0.7 or 0
+			elseif not p.disabled then
+				s = (p.tough:current_toughness_percent() < 0.35 and 0.8 or 0) + (p.health:num_wounds() <= 1 and 0.4 or 0) + p.close * 0.18 + p.elites * 0.2 + (p.using and p.using.who and 0.3 or 0)
+			end
+			if bullets and shot_at(p, W.t) then under, s = under + 1, s + 0.3 end
+			if s > bs then best, bs = p, s end
+		end
+	end
+	return best, bs + 0.3 * max(0, under - 1), under
+end
+-- a place to aim at that is nobody: between oneself and a friend, or one's own feet
+function A.spot(u, p, k)
+	local s = u.spot or {}
+	u.spot = s
+	k = k or 1
+	s.pos = p and p ~= u and V3(u.pos.x + (p.pos.x - u.pos.x) * k, u.pos.y + (p.pos.y - u.pos.y) * k, 0) or V3(u.pos.x + 0.3 * (u.face_x or 1), u.pos.y + 0.3 * (u.face_y or 0), 0)
+	ALIVE[s] = true
+	return s
+end
+-- who needs smoke: somebody under fire who is down, on the last segment or without toughness, and not in a cloud yet
+function A.smoke_for(u, reach)
+	local best, bs
+	for i = 1, #W.players do
+		local p = W.players[i]
+		if not p.gone and E.dist(u, p) < reach and (p.smoke_t or 0) <= W.t and (p == u or W.view(u.pos, p.pos)) then
+			local s = 0
+			if p.downed then for j = 1, #W.enemies do local e = W.enemies[j] if HEALTH_ALIVE[e] and e.gun and e.bb.perception.aggro_state == "aggroed" and E.dist(e, p) < 30 and E.sees(e, p, E.dist(e, p)) then s = 2 break end end
+			elseif shot_at(p, W.t) then s = (p.health:num_wounds() <= 1 and 1 or 0) + (p.tough:current_toughness_percent() < 0.4 and 1 or 0) + (p.using and p.using.who and 0.6 or 0) end
+			if s > 0.5 and (not bs or s > bs) then best, bs = p, s end
+		end
+	end
+	return best
 end
 -- a shout that lifts ("Only In Death Does Duty End"): how far it reaches with the talents worn, and who lies within that
 function A.lift_reach(u)

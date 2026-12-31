@@ -1,6 +1,6 @@
 """Extract each mission's real main path (polyline, segments, crossroads) from the game bundles into data/levels/*.json.
 
-Only needed again after a game patch that adds or changes maps:  py -3.13 -E -m h40.levels
+Only needed again after a game patch that adds or changes maps:  py -3.13 -E -m h40.levels, then py -3.13 -E -m h40.levels places
 """
 import glob, json, os, re, subprocess, sys, tempfile
 from . import paths
@@ -63,5 +63,58 @@ def extract(names=None):
         print('  %-24s %d segments  %6.0f m  crossroads: %d' % (name, len(d['main_path_segments']), done[name], len(d.get('crossroads') or {})))
     return done
 
+STATION, BEACON = 0x6892876CE2C242EA, 0x085A71A96B4E3B1A          # unit names (hashed): health station, respawn beacon
+def named(b, also=()):
+    """units of a .level file whose own settings hold the name of a spawner group, spawner_... or one of also: (name, position)"""
+    import struct
+    if b'spawner_' not in b and not any(a in b for a in also): return
+    I = lambda o: struct.unpack_from('<I', b, o)[0]; count, table = I(8), I(0x10)
+    for i in range(count):                                   # one offset a unit; there: how many settings, each a path of names, a kind and a value
+        o = I(table + 4 * i)
+        if not o: continue
+        n = I(o); o += 4
+        for _ in range(n):
+            o += 4 + 4 * I(o); kind = I(o); o += 4
+            if kind == 3:
+                l = I(o); v = b[o + 4:o + 4 + l].split(b'\0')[0]; o += 4 + (l + 3) // 4 * 4
+                if v.startswith(b'spawner_') or v in also: yield v.decode(), struct.unpack_from('<3f', b, 0xc0 + 96 * i + 32)
+            elif kind: o += 4
+def events(name):
+    """scripted event -> the spawner groups it uses; a random event -> those of all it may pick"""
+    f = paths.SOURCE + '/scripts/settings/terror_event/terror_event_templates/terror_events_%s.lua' % name
+    if not os.path.exists(f): return {}
+    t = open(f, encoding='utf-8-sig').read(); E = {m.group(1): set(re.findall(r'spawner_group = "(\w+)"', m.group(2))) for m in re.finditer(r'\n\t\t([a-z0-9_]+) = \{(.*?)\n\t\t\}', t, re.S)}
+    for m in re.finditer(r'\n\t\t([a-z0-9_]+) = \{(.*?)\n\t\t\}', t, re.S):
+        for x in re.findall(r'"([a-z0-9_]+)"', m.group(2)):
+            if x in E and x != m.group(1): E[m.group(1)] |= E[x]
+    return E
+def places(names=None):
+    """What stands where on each map, as metres along its main path, added to data/levels/*.json: Medicae stations, rescue points, the named spawners
+    of the scripted events (with the metres to the side) and, from those, where the objectives are"""
+    import math, statistics, struct
+    from . import cool, missions
+    for name in sorted(names or missions.HAVOC_MAPS):
+        f = os.path.join(paths.DATA, 'levels', name + '.json'); d = json.load(open(f)); found = {STATION: [], BEACON: []}; groups = {}; E = events(name); used = {g.encode() for G in E.values() for g in G}
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run([paths.DTMT, 'bundle', 'extract', '-i', '*.level', os.path.join(paths.GAME, 'bundle', '%016x' % murmur64(d['level'])), tmp], capture_output=True, check=False)
+            for g in os.listdir(tmp):
+                cool.breathe(); b = open(os.path.join(tmp, g), 'rb').read()
+                for i in range(struct.unpack_from('<I', b, 8)[0]):      # 96 bytes a unit: id, name, position, rotation, scale
+                    at = 0xc0 + 96 * i
+                    if at + 96 > len(b): break
+                    h = struct.unpack_from('<Q', b, at + 16)[0]
+                    if h in found: found[h].append(struct.unpack_from('<3f', b, at + 32))
+                for v, p in named(b, used): groups.setdefault(v, []).append(p)
+        P = missions.level(name)['points']; L = missions.level(name)['length']
+        def along(p):
+            cool.breathe(); i = min(range(len(P)), key=lambda i: math.dist(P[i], p)); a, b = P[max(0, i - 2)], P[min(len(P) - 1, i + 2)]
+            side = (b[0] - a[0]) * (p[1] - P[i][1]) - (b[1] - a[1]) * (p[0] - P[i][0]); return i * 2, math.dist(P[i][:2], p[:2]) * (1 if side >= 0 else -1), math.dist(P[i], p)
+        d['stations'], d['beacons'] = (sorted(x for x, _, off in map(along, found[h]) if off < 60) for h in (STATION, BEACON))
+        A = {v: sorted(map(along, G)) for v, G in sorted(groups.items())}; d['spawners'] = {v: [[x, round(y, 1)] for x, y, off in a if off < 70] for v, a in A.items()}
+        d['arenas'] = []                                     # spawners far off the path often match the wrong stretch of it: left out here
+        for at, _, names_ in missions.ARENAS[name]:
+            X = [x for e in names_ for g in E.get(e, ()) for x, _, off in A.get(g, ()) if off < 35]; d['arenas'].append(statistics.median(X) if X else None)
+        json.dump(d, open(f, 'w')); print('  %-14s %5.0f m  stations %s  rescue points %s  objectives %s (guessed %s)  %d spawner groups' % (name, L, d['stations'], d['beacons'], d['arenas'], [round(a[0] * L) for a in missions.ARENAS[name]], len(groups)), flush=True)
+
 if __name__ == '__main__':
-    extract(sys.argv[1:] or None)
+    places(sys.argv[2:]) if sys.argv[1:2] == ['places'] else extract(sys.argv[1:] or None)

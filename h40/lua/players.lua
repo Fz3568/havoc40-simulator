@@ -37,7 +37,7 @@ function PL.setup(u)
 	u.ai_ext = AI:new({}, u, {})
 	ScriptUnit.set_extension(u, "attack_intensity_system", u.ai_ext)
 	u.ai_ext:extensions_ready("world", u)
-	u.ring_used, u.ring_n, u.incoming = 0, 0, {}
+	u.incoming = {}
 	u.stat = {}
 	for _, k in ipairs(PL.stat_names) do u.stat[k] = 0 end
 	u.down_log, u.taken_by = {}, {}
@@ -157,8 +157,7 @@ function PL.die(u, t)
 	HEALTH_ALIVE[u] = nil
 	PL.enter(u, "dead", nil, W.dt, t)
 	u.respawn_at = t + 20                                    -- the game mode's respawn time; the captive waits further along the path
-	u.ring_used, u.ring_n = 0, 0
-	for i = 1, #W.enemies do local e = W.enemies[i] if e.slot_of == u then e.slot_of = nil end if e.target == u then e.target = nil if e.attack then E.end_attack(e) end end end
+	for i = 1, #W.enemies do local e = W.enemies[i] if e.target == u then e.target = nil if e.attack then E.end_attack(e) end end end
 	u.slots.num_occupied_slots = 0
 end
 function PL.rescue(u, by, t)
@@ -169,7 +168,8 @@ function PL.rescue(u, by, t)
 	u.health._is_knocked_down = false                        -- the game spawns a fresh body: all wounds back, half health
 	u.health:_set_permanent_damage(0)
 	u.health:on_player_unit_respawn(0.5)
-	u.pos.x, u.pos.y = by.pos.x + 1, by.pos.y
+	u.pos.x, u.pos.y = by.pos.x, by.pos.y
+	FL.put(u.pos, by.pos.x + 1, by.pos.y, 13)
 	Toughness.recover_max_toughness(u, "respawn", true)
 	local s = u.ud:write_component("slot_secondary")
 	if (s.max_ammunition_reserve or 0) > 0 then s.current_ammunition_reserve = max(s.current_ammunition_reserve, math.floor(s.max_ammunition_reserve * 0.5)) end
@@ -254,7 +254,7 @@ function PL.frame(u, dt, t)
 	from_afar(u, t)
 	D.face(u, u.target and ALIVE[u.target] and u.target or nil)
 	u.ud:write_component("inair_state").on_ground = true
-	u.pos.x, u.pos.y = max(0, min(W.level.length, u.pos.x)), max(-13, min(13, u.pos.y))
+	FL.put(u.pos, u.pos.x, u.pos.y, 13)
 	u.loc.position, u.loc.rotation, u.steer.target_rotation = u.pos, u.fp.rotation, u.fp.rotation
 	local can_act = not (u.downed or u.disabled or (u.busy_until or 0) > t)
 	D.acting = u
@@ -265,7 +265,7 @@ function PL.frame(u, dt, t)
 		next_state = st:fixed_update(u, dt, t, params, frame)
 		if u.cs.state_name ~= "stunned" then
 			local v = u.steer.velocity_wanted
-			if v then u.pos.x, u.pos.y = u.pos.x + v.x * dt, max(-13, min(13, u.pos.y + v.y * dt)) u.loc.velocity_current = v u.last_speed = sqrt(v.x * v.x + v.y * v.y) end
+			if v then FL.put(u.pos, u.pos.x + v.x * dt, u.pos.y + v.y * dt, 13) u.loc.velocity_current = v u.last_speed = sqrt(v.x * v.x + v.y * v.y) end
 		end
 	elseif can_act then
 		u.steer.velocity_wanted = u.loc.velocity_current or ZERO  -- walking keeps wanted and actual speed together

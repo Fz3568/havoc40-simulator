@@ -19,6 +19,7 @@ def new(*files):
     rt = luajit21.LuaRuntime(unpack_returned_tuples=True, encoding='utf-8')
     rt.globals().py_chunk = chunk
     rt.globals().py_breathe = cool.breathe
+    if 'world.lua' in files and 'floor.lua' not in files: files = ('floor.lua',) + files      # the world asks it what is floor
     for f in ('env.lua',) + files: load(rt, f)
     if 'player.lua' in files:
         import json

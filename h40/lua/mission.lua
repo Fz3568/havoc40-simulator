@@ -12,7 +12,10 @@ local base_add = W.add_players
 local Coherency
 function W.add_players(spec)
 	base_add(spec)
+	W.med, W.back_to, W.worker, W.work_next, W.furthest, W.round_at, W.leader, W.at_back = nil, nil, nil, nil, nil, nil, nil, nil
+	W.clears_until, W.clears, W.team_ability_t, W.team_ability_by = nil, nil, nil, nil
 	if #W.players == 0 then return end                       -- the bench builds its own
+	A.plan(spec.players or {})
 	for i, b in ipairs(spec.players or {}) do A.setup(W.players[i], b) end
 	-- the game's coherency system (who is near whom, chains, stickiness)
 	Coherency = Coherency or require("scripts/extension_systems/coherency/coherency_system")
@@ -93,8 +96,14 @@ local function setup_supplies()
 		end
 	end
 	table.sort(W.supplies, function (a, b) if a.x ~= b.x then return a.x < b.x end return a.name < b.name end)
-	for i, a in ipairs(W.arenas) do W.stations[i] = { x = max(5, a.x - 18), charges = W.cfg.station_charges } end
-	for _, f in ipairs(W.cfg.stations_at) do W.stations[#W.stations + 1] = { x = f * L, charges = W.cfg.station_charges } end
+	for i, x in ipairs(W.level.stations or {}) do W.stations[i] = { x = x, charges = 1 } end      -- where the map has them
+	-- the game's own way (HealthStationSystem): so many charges for the whole mission, one for each station and the rest at random, four at most
+	local n = #W.stations
+	for _ = 1, n > 0 and math.ceil(W.cfg.station_charges * n) - n or 0 do
+		local s = W.stations[random(n)]
+		while s.charges >= 4 do s = W.stations[random(n)] end
+		s.charges = s.charges + 1
+	end
 end
 local function clip_size(s) local n = 0 for _, v in pairs(s.max_ammunition_clip or {}) do if type(v) == "number" then n = n + v end end return n end
 local function give_ammo(u, share)                            -- a share of everything the weapon can hold, as the pickups count it
@@ -220,7 +229,7 @@ local function crates(t)                                      -- twice a second
 	end
 	if M.is_huge(elites, bosses, bombers, specials) then W.huge_since, W.huge_at = W.huge_since or t, t elseif t - (W.huge_at or -99) > M.HUGE.over then W.huge_since = nil end
 	if floor(t * 20 + 0.5) % 40 < 10 then foresee(t) end                    -- every two seconds
-	local together = W.players[1].co.share + 0.2
+	local together = W.team_co.share + 0.2
 	local hunch = t < (W.hunch_until or 0)
 	-- the whole group has to see what it is up against: two seconds, and somebody who says so
 	local huge = W.huge_since and t - W.huge_since > 2 and random() < together * 0.5
@@ -255,7 +264,7 @@ local function take(s)
 	if Clips[s.name] then
 		-- a sharing group leaves it to whoever has the claim; otherwise whoever walks past takes it
 		local size = Clips[s.name].ammunition_percentage * mod
-		local u = random() < W.players[1].co.share + 0.2 and M.claims(W.players, size, A.ammo_left) or W.players[random(#W.players)]
+		local u = random() < W.team_co.share + 0.2 and M.claims(W.players, size, A.ammo_left) or W.players[random(#W.players)]
 		if u and (u.gone or A.ammo_left(u) > 0.9) then u = M.claims(W.players, size, A.ammo_left) end      -- nobody takes what they cannot carry
 		if u and A.ammo_left(u) < 1 then W.ammo_taken = (W.ammo_taken or 0) + 1 u.stat.packs = u.stat.packs + 1 give_ammo(u, size) end
 	elseif s.name == "small_grenade" then
@@ -263,6 +272,7 @@ local function take(s)
 		if u and u.blitz then u.ability:restore_ability_charge("grenade_ability", 1) end
 	else W.bag[s.name] = (W.bag[s.name] or 0) + 1 end
 end
+T.medical_crate = require("scripts/settings/deployables/templates/medical_crate").proximity_init_data
 local function supplies(t, calm)
 	local x = W.anchor.x
 	while W.supplies[W.next_supply] and W.supplies[W.next_supply].x <= x + 2 do
@@ -270,24 +280,89 @@ local function supplies(t, calm)
 		if s.found then take(s) end
 		W.next_supply = W.next_supply + 1
 	end
+	M.med_crate(t)
 	if not calm then return end
-	if (W.bag.medical_crate_pocketable or 0) > 0 then
-		local hurt = 0
-		for i = 1, #W.players do local u = W.players[i] if not u.gone and u.health:current_health_percent() < 0.6 then hurt = hurt + 1 end end
-		if hurt >= 2 then
-			W.bag.medical_crate_pocketable = W.bag.medical_crate_pocketable - 1
-			for i = 1, #W.players do local u = W.players[i] if not u.gone and not u.downed then local h = u.health local d = h:damage_taken() - h:permanent_damage_taken() if d > 0 then h:add_heal(d, "medkit") u.stat.heal = u.stat.heal + d end end end
-		end
-	end
 	if (W.bag.syringe_corruption_pocketable or 0) > 0 then
 		local u, v = neediest(function (p) return -(p.health:permanent_damage_taken_percent()) end)
 		if u and -v > 0.3 and not u.downed then W.bag.syringe_corruption_pocketable = W.bag.syringe_corruption_pocketable - 1 u.health:reduce_permanent_damage(u.health:wound_max_health() * 0.5) end
 	end
+	W.back_to = nil
 	for _, s in ipairs(W.stations) do
-		if s.charges > 0 and abs(s.x - x) < 20 then
-			local u, v = neediest(function (p) if p.downed or p.disabled then return 9 end return p.health:current_health_percent() - p.health:permanent_damage_taken_percent() end)
-			if u and v < 0.7 and not u.using and not u.helping then u.using = { kind = "heal", ends = t + 3 + 2, station = s } s.charges = s.charges - 1 end
+		local d = x - s.x
+		if s.charges > 0 and d > -20 and d < M.STATION_BACK then
+			if s.order == nil then s.order = random() < W.team_co.share + 0.2 end      -- does this group go by who needs it most, or does the first one hurt help himself?
+			local u, why
+			if s.order then u, why = M.next_patient(W.players)
+			else
+				local v
+				u, v = neediest(function (p) if p.downed or p.disabled or p.using or p.helping then return 9 end return p.health:current_health_percent() end)
+				if not u or v >= M.DECENT then u = nil end
+			end
+			if u and d < 20 then
+				if (not u.using or u.using.kind == "work") and not u.helping then u.using = { kind = "heal", ends = t + 3 + 2, station = s } s.charges = s.charges - 1 E.count("station " .. (why or "whoever")) end
+			elseif u and s.order and why ~= "sturdy" and not W.arena and (W.threat or 0) < 16 then W.back_to = s.x end      -- a charge left behind: worth the way back, if it is not too far
 		end
+	end
+end
+-- Who gets the next charge: first whoever has a single health segment left, however full it is; then the ones who can take the least, if they are hurt;
+-- the sturdy ones only when badly hurt and nobody else needs it. With all of them in decent health the charge stays where it is.
+M.DECENT, M.BADLY, M.STATION_BACK = 0.7, 0.5, 60
+M.HEAL_ORDER = { psyker = 1, veteran = 2, cryptic = 3, broker = 4, adamant = 5, ogryn = 6, zealot = 7, dauntless = 8 }
+function M.next_patient(players)
+	local best, key, why
+	for i = 1, #players do
+		local p = players[i]
+		if not (p.gone or p.downed or p.disabled or p.helping or p.using and p.using.kind ~= "work") then
+			local hp, rank = p.health:current_health_percent(), M.HEAL_ORDER[p.build.archetype] or 6
+			local last = p.health:num_wounds() <= 1 and (p.health:max_wounds() > 1 or hp < 1)
+			local group = last and 0 or rank <= 4 and hp < M.DECENT and 1 or rank > 4 and hp < M.BADLY and 2 or nil
+			if group then
+				local k = group * 100 + rank * 10 + hp
+				if not key or k < key then best, key, why = p, k, group == 0 and "last segment" or group == 1 and "fragile" or "sturdy" end
+			end
+		end
+	end
+	return best, why
+end
+-- The med crate is for the worst: two of the four below half, and a huge horde on them or coming, or a boss with a good many others.
+-- It heals whoever stands within three metres, 6% of the maximum health a second and 500 points in all.
+function M.med_crate(t)
+	local c = W.med
+	if c then
+		local d = T.medical_crate
+		local dt = t - c.at
+		c.at = t
+		for i = 1, #W.players do
+			local u = W.players[i]
+			if not u.gone and c.left > 0 and abs(u.pos.x - c.x) < 3 and abs(u.pos.y) < 3 then
+				local h = u.health
+				local can = min(h:damage_taken() - h:permanent_damage_taken(), h:max_health() * d.heal_rate_percentage * dt * (u.downed and d.knock_down_player_heal_speed_multiplier or 1))
+				if can > 0 then h:add_heal(can, "medkit") c.left = c.left - can * (u.downed and d.knock_down_player_heal_cost_multiplier or 1) u.stat.heal = u.stat.heal + can end
+			end
+		end
+		if c.left <= 0 or t > c.ends or abs(W.anchor.x - c.x) > 25 then W.med = nil end
+		return
+	end
+	if (W.bag.medical_crate_pocketable or 0) <= 0 then return end
+	local half, up = 0, 0
+	for i = 1, #W.players do local u = W.players[i] if not u.gone then if u.health:current_health_percent() < 0.5 then half = half + 1 end if not (u.downed or u.disabled) then up = up + 1 end end end
+	if half < 2 or up == 0 then return end
+	local huge = W.huge_since and t - W.huge_since > 1 or t < (W.hunch_until or 0)
+	if not huge then
+		local boss, others = false, 0
+		for i = 1, #W.enemies do
+			local e = W.enemies[i]
+			if HEALTH_ALIVE[e] and e.kind ~= "passive" and e.bb.perception.aggro_state == "aggroed" and abs(e.pos.x - W.anchor.x) < 30 then
+				if e.breed.tags.monster or e.kind == "captain" then boss = true else others = others + (e.breed.tags.elite and 3 or 1) end
+			end
+		end
+		huge = boss and others >= 16
+	end
+	if huge then
+		local d = T.medical_crate
+		W.bag.medical_crate_pocketable = W.bag.medical_crate_pocketable - 1
+		W.med = { x = W.anchor.x, at = t, left = d.optional_heal_reserve, ends = t + d.optional_heal_time }
+		E.count("med crate")
 	end
 end
 
@@ -342,14 +417,14 @@ function M.help(dt, t, calm)
 		local bad = not p.lifted_at and (p.downed or p.disabled or (p.gone and p.hogtied and p.pos.x <= W.anchor.x + 12))
 		if not bad then p.trouble_t = nil
 		else
-			if not p.trouble_t then p.trouble_t, p.trouble_at = t, t + 0.35 + W.players[1].co.help_delay * -log(max(0.03, random())) end
+			if not p.trouble_t then p.trouble_t, p.trouble_at = t, t + 0.35 + W.team_co.help_delay * -log(max(0.03, random())) end
 			if t >= p.trouble_at then
 				local best, bd = nil, 1e9
 				local helped = false
 				for j = 1, #W.players do
 					local u = W.players[j]
 					if u.helping == p then helped = true end
-					if u ~= p and able(u) and not u.helping and not u.using then
+					if u ~= p and able(u) and not u.helping and (not u.using or u.using.kind == "work") then      -- the objective can wait
 						local d = E.dist(u, p) + u.close * 2.5
 						if u.frail then d = d + 8 * around(p) end      -- on the last segment: into a crowd only if nobody else can
 						if p.downed and A.can_lift(u) then d = max(0, E.dist(u, p) - A.lift_reach(u)) end      -- the shout works from here, enemies or not
@@ -359,7 +434,7 @@ function M.help(dt, t, calm)
 					end
 				end
 				if best and not helped then
-					if random() < best.co.help and (not p.hogtied or calm or (W.threat or 0) < 45) then best.helping, best.goal, best.reach_goal = p, p, 1.2 else p.trouble_at = t + 0.8 end
+					if random() < best.co.help and (not p.hogtied or calm or (W.threat or 0) < 45) then best.using, best.helping, best.goal, best.reach_goal = nil, p, p, 1.2 else p.trouble_at = t + 0.8 end
 				end
 			end
 		end
@@ -384,6 +459,47 @@ local function shooters_on(x)
 	for i = 1, #W.enemies do local e = W.enemies[i] if HEALTH_ALIVE[e] and e.gun and e.bb.perception.aggro_state == "aggroed" and abs(e.pos.x - x) < 32 and W.visible_between(x, e.pos.x) then n = n + 1 end end
 	return n
 end
+-- Falling back is for one thing only: gunmen who are firing, no smoke or dome up, and neither to be had in time
+M.FIRING = 3
+function M.under_fire(t)
+	local n = 0
+	for i = 1, #W.enemies do local e = W.enemies[i] if HEALTH_ALIVE[e] and e.gun and t - (e.fired_at or -99) < 3 and abs(e.pos.x - W.anchor.x) < 35 then n = n + 1 end end
+	if n < M.FIRING then return false end
+	for i = 1, #W.players do
+		local p = W.players[i]
+		if not (p.gone or p.downed) then
+			if (p.smoke_t or 0) > t or (p.shield_t or 0) > t then return false end
+			local c, b = p.combat, p.blitz
+			if c and c.name:find("psyker_force_field") and A.ready(p, c) or b and b.name == "smoke_grenade" and A.ready(p, b) then return false end
+		end
+	end
+	return true
+end
+-- What a group may leave behind: one ordinary trickle horde. No boss, no special in sight and no burster to be heard, at most two gunners and two
+-- plasma gunners and nobody worse with a gun, at most two melee elites.
+M.SAFE = { trash = 10, melee = 2, gunner = 2, plasma = 2, heard = 25, around = 45 }
+function M.safe_to_leave(x)
+	local trash, melee, gunner, plasma = 0, 0, 0, 0
+	for i = 1, #W.enemies do
+		local e = W.enemies[i]
+		if HEALTH_ALIVE[e] and e.kind ~= "passive" and e.bb.perception.aggro_state == "aggroed" and abs(e.pos.x - x) < M.SAFE.around then
+			local n, tags = e.breed.name, e.breed.tags
+			local d = abs(e.pos.x - x)
+			local seen = d < 7 or not e.masked and W.visible_between(e.pos.x, x)
+			if tags.monster or e.kind == "captain" then return false, "boss" end
+			if e.kind == "bomber" then if d < M.SAFE.heard then return false, "burster" end
+			elseif tags.special then if seen then return false, "special" end
+			elseif tags.elite then
+				if n:find("plasma_gunner") then if seen then plasma = plasma + 1 end
+				elseif n:find("shocktrooper") or n == "chaos_ogryn_gunner" then if seen then return false, "gun" end
+				elseif n:find("gunner") then if seen then gunner = gunner + 1 end
+				else melee = melee + 1 end
+			else trash = trash + 1 end
+		end
+	end
+	if melee > M.SAFE.melee then return false, "melee elites" elseif gunner > M.SAFE.gunner or plasma > M.SAFE.plasma then return false, "guns" elseif trash > M.SAFE.trash then return false, "trash" end
+	return true
+end
 local function tactics(t, threat)
 	local a = W.anchor
 	if a.fall_back then
@@ -392,9 +508,9 @@ local function tactics(t, threat)
 	end
 	if t < (a.next_look or 0) then return end
 	a.next_look = t + 1.5
-	if threat > 60 and shooters_on(a.x) >= 5 or threat > 110 then
+	if M.under_fire(t) then
 		-- somebody has to call it, and the others have to follow
-		if random() < W.players[1].co.wait then
+		if random() < W.team_co.wait then
 			local c = corner(a.x, 16)                                 -- the nearest doorway or bend, not half the map
 			if a.x - c > 3 then a.fall_back, a.fall_until = c, t + 25 E.count("fell back") end
 		end
@@ -409,7 +525,7 @@ local function threat_at(x)
 			local d = abs(e.pos.x - x)
 			if d < 45 then near = near + 1 end
 			if d < 24 then th = th + (e.breed.challenge_rating or 1) end
-		elseif HEALTH_ALIVE[e] and e.kind ~= "passive" and e.pos.x > x - 5 and e.pos.x - x < 21 and (abs(e.pos.y) <= 6 or abs(e.pos.x - x) < 9) and W.visible_between(x, e.pos.x) then
+		elseif HEALTH_ALIVE[e] and e.kind ~= "passive" and e.pos.x > x - 5 and e.pos.x - x < 21 and (FL.on or abs(e.pos.y) <= 6 or abs(e.pos.x - x) < 9) and W.visible_between(x, e.pos.x) then
 			th = th + 0.5 * (e.breed.challenge_rating or 1)  -- a sleeping pack ahead: nobody walks into it
 		end
 	end
@@ -420,6 +536,69 @@ function M.setup()
 	W.crates, W.seen, W.hunch_until, W.huge_since, W.huge_at = {}, {}, nil, nil, nil
 	setup_supplies()
 	E.stats = {}
+end
+-- Scanning, decoding, carrying: about half the time at an objective one of the four has no hands free. He stops for whoever gets at him.
+M.WORK = { 6, 12 }
+local function objective_work(t)
+	local w = W.worker
+	if not W.arena then if w and w.using and w.using.kind == "work" then w.using = nil end W.worker, W.work_next = nil, nil return end
+	if w then
+		if not (w.using and w.using.kind == "work") then W.worker, W.work_next = nil, t + M.WORK[1] + random() * (M.WORK[2] - M.WORK[1])      -- done, or pulled away
+		elseif w.close >= 2 or t - (w.fired_on or -9) < 0.3 and w.tough:current_toughness_percent() < 0.4 then w.using = nil end
+		return
+	end
+	W.work_next = W.work_next or t + 3
+	if t < W.work_next then return end
+	local best, bs
+	for i = 1, #W.players do
+		local u = W.players[i]
+		if able(u) and not u.using and not u.helping and not u.casting and u.close <= 1 then
+			local s = u.close + (u.duty == "guard" and 3 or 0) + random()
+			if not bs or s < bs then best, bs = u, s end
+		end
+	end
+	if best then best.using = { kind = "work", ends = t + M.WORK[1] + random() * (M.WORK[2] - M.WORK[1]) } W.worker = best E.count("busy at the objective") else W.work_next = t + 1 end
+end
+function M.clears(t, tick)                                   -- does the group clear up before it goes on? Nearly always if it listens, two times out of three otherwise
+	if not W.clears_until or t >= W.clears_until then W.clears_until, W.clears = t + 10, random() < W.team_co.wait end
+	return W.clears
+end
+-- The dead wait at the map's first rescue point more than 25 m ahead of the foremost, or at the last there is (RespawnBeaconSystem), all of them at the
+-- same one. From 40 m on, three guards stand round it. Once everybody is 30 m past them they are taken to the next one.
+local Guards = require("scripts/extension_systems/respawn_beacon/respawn_beacon_guard_settings")
+function M.captive(u, L)
+	local front, x = W.anchor.x, nil
+	for i = 1, #W.players do
+		local p = W.players[i]
+		if p.hogtied then x = p.pos.x elseif not p.gone then front = max(front, p.pos.x) end
+	end
+	local first = not x
+	if not x then
+		local B = W.level.beacons or {}
+		x = B[#B] or min(L - 4, front + 75)
+		for i = 1, #B do if B[i] > front + 25 then x = B[i] break end end
+		x = min(L - 4, x)
+	end
+	u.hogtied = true
+	u.pos.x, u.pos.y = x, 0
+	W.furthest = max(W.furthest or 0, front)
+	local s = Managers.state.difficulty:get_table_entry_by_challenge(Guards)
+	if first and x - W.furthest >= s.travel_distance_threshold then
+		local breeds = s.breeds[Managers.state.pacing:current_faction()] or s.breeds.renegade
+		for i = 1, s.num_guards do
+			local a = (i / s.num_guards - 0.5) * math.pi
+			Managers.state.minion_spawn:spawn_minion(breeds[random(#breeds)], Vector3(x - math.cos(a) * s.position_offset_range, math.sin(a) * s.position_offset_range, 0), Quaternion.identity(), s.side_id)
+		end
+		E.count("guards at the rescue")
+	end
+end
+local function captives_left_behind(L)
+	local last, n = math.huge, 0
+	for i = 1, #W.players do local p = W.players[i] if not p.gone then last = min(last, p.pos.x) elseif p.hogtied then n = n + 1 end end
+	if n == 0 or last == math.huge then return end
+	local moved
+	for i = 1, #W.players do local p = W.players[i] if p.hogtied and last - p.pos.x > 30 then p.hogtied = false moved = moved or {} moved[#moved + 1] = p end end
+	for i = 1, moved and #moved or 0 do M.captive(moved[i], L) end
 end
 function M.run(maxt, probe)
 	local cfg = W.cfg
@@ -443,6 +622,8 @@ function M.run(maxt, probe)
 		if near > 0 or threat < cfg.hold_threat then W.held_since = nil elseif not W.held_since then W.held_since = t end
 		if threat > 3 then combat_t = combat_t + dt end
 		M.help(dt, t, calm)
+		if tick % 5 == 0 then objective_work(t) end
+		if tick % 20 == 0 then captives_left_behind(L) end
 		if tick % 10 == 0 then supplies(t, calm or threat < 16) crates(t) end        -- nobody waits for total silence to patch up
 		if t >= coh_at then
 			coh_at = t + 0.25
@@ -460,7 +641,7 @@ function M.run(maxt, probe)
 			local u = W.players[i]
 			if u.gone then
 				dead = dead + 1
-				if not u.hogtied and t >= u.respawn_at then u.hogtied = true u.pos.x, u.pos.y = min(L - 4, max(W.anchor.x + cfg.respawn_ahead * (0.4 + random()), 5)), 0 end
+				if not u.hogtied and t >= u.respawn_at then M.captive(u, L) end
 			elseif not (u.downed or u.disabled == "netted") then standing = standing + 1 end
 		end
 		if standing == 0 then
@@ -482,6 +663,7 @@ function M.run(maxt, probe)
 		elseif a.fall_back then a.x = a.x + max(-4.2 * dt, min(4.2 * dt, a.fall_back - a.x))
 		elseif W.arena then
 			a.x = a.x + max(-3 * dt, min(3 * dt, W.arena.x - a.x))
+		elseif W.back_to and W.back_to < a.x - 2 and threat < 16 then a.x = a.x - cfg.travel_speed * dt
 		elseif threat < cfg.hold_threat or near == 0 and t - (W.held_since or t) > 15 then      -- a pack nobody can get at is walked up to
 			local lag = 0
 			for i = 1, #W.players do local u = W.players[i] if not u.gone then lag = max(lag, a.x - u.pos.x) end end
@@ -489,6 +671,8 @@ function M.run(maxt, probe)
 				a.x = min(L, a.x + cfg.travel_speed * dt)
 				if arena and a.x >= arena.x then a.x = arena.x W.start_arena(arena) end
 			end
+		elseif M.clears(t, tick) and not M.safe_to_leave(a.x) then      -- first this, then on
+			if W.push_to and threat < 60 then a.x = a.x + max(-1.5 * dt, min(1.8 * dt, W.push_to - a.x)) end
 		elseif W.push_to and threat < 60 then a.x = a.x + max(-1.5 * dt, min(1.8 * dt, W.push_to - a.x))      -- only shooters left: the group closes in
 		elseif threat < 28 then                                  -- light resistance is fought through on the move
 			local lag = 0

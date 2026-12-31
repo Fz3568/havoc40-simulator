@@ -158,7 +158,7 @@ local function ray_hits(u, max_distance, radius, direction)
 				if e == t then hit = zone
 				else
 					local side = ey * ux - ex * uy - yaw * along
-					if abs(side) <= half_width(e) + radius and pitch * along < 0.6 and pitch * along > -1.4 and W.visible_between(px, e.pos.x) then local ez = D.zones(e.breed) hit = ez.weak and math.random() < 0.12 and ez.weak or ez.body end
+					if abs(side) <= half_width(e) + radius and pitch * along < 0.6 and pitch * along > -1.4 and W.view(u.pos, e.pos) then local ez = D.zones(e.breed) hit = ez.weak and math.random() < 0.12 and ez.weak or ez.body end
 				end
 				if hit then n = n + 1 out[n] = { unit = e, distance = along, zone = hit } end
 			end

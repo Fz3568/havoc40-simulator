@@ -12,7 +12,7 @@ local sqrt, floor, min, max, abs = math.sqrt, math.floor, math.min, math.max, ma
 local L = { length = 0, half = 14, group = 10 }
 W.level = L
 function W.set_level(d)
-	L.length, L.sight_fwd, L.sight_back, L.segments = d.length, d.sight_fwd, d.sight_back, d.segments
+	L.length, L.sight_fwd, L.sight_back, L.segments, L.stations, L.beacons, L.spawners = d.length, d.sight_fwd, d.sight_back, d.segments, d.stations, d.beacons, d.spawners
 	L.name, L.points = d.mission, d.points
 end
 -- the game's own per-map spawn points (twins, rituals) are real coordinates: project them onto the real path
@@ -45,16 +45,24 @@ local function visible_between(xa, xb)                  -- real-path line of sig
 	return xb - xa <= (r > 8 and r or 8)                 -- the same room is always in view
 end
 W.visible_between = visible_between
+-- the same between two places, with real walls where the floor is real (floor.lua)
+function W.view(a, b) return visible_between(a.x, b.x) and (not FL.on or FL.sight(a.x, a.y, b.x, b.y)) end
+-- does u notice e at distance d? Up close nothing hides anybody but a wall
+function W.notices(u, e, d)
+	if FL.on and d > 1.6 and not FL.sight(u.pos.x, u.pos.y, e.pos.x, e.pos.y) then return false end
+	return d < 7 or not e.masked and visible_between(u.pos.x, e.pos.x)
+end
 GwNavQueries = {
-	triangle_from_position = function (_, p) if abs(p.y) <= L.half and p.x >= -2 and p.x <= L.length + 2 then return p.z end end,
-	inside_position_from_outside_position = function (_, p) return V3(clampx(p.x), max(-L.half, min(L.half, p.y)), p.z) end,
-	is_position_on_navmesh = function (_, p) return abs(p.y) <= L.half and p.x >= 0 and p.x <= L.length end,
+	triangle_from_position = function (_, p) if FL.on then return FL.ok(p.x, p.y) and p.z or nil end if abs(p.y) <= L.half and p.x >= -2 and p.x <= L.length + 2 then return p.z end end,
+	inside_position_from_outside_position = function (_, p) if FL.on then local x, y = FL.near(p.x, p.y) return V3(x, y, p.z) end return V3(clampx(p.x), max(-L.half, min(L.half, p.y)), p.z) end,
+	is_position_on_navmesh = function (_, p) if FL.on then return FL.ok(p.x, p.y) end return abs(p.y) <= L.half and p.x >= 0 and p.x <= L.length end,
 	flood_fill_from_position = function (_, p, _, _, n, out)
+		if FL.on then local l = FL.around(p.x, p.y, n) for i = 1, n do out[i] = V3(l[i][1], l[i][2], p.z) end return n end
 		for i = 1, n do out[i] = V3(clampx(p.x + (i % 4 - 1.5) * 1.5), max(-L.half, min(L.half, p.y + (floor(i / 4) % 6 - 2.5) * 1.5)), p.z) end
 		return n
 	end,
-	raycango = function () return true end,
-	raycast = function (_, _, to) return true, V3(clampx(to.x), max(-L.half, min(L.half, to.y)), to.z) end,
+	raycango = function (_, a, b) if FL.on and a and b then return (FL.clear(a.x, a.y, b.x, b.y)) end return true end,
+	raycast = function (_, from, to) if FL.on then local free, x, y = FL.clear(from.x, from.y, to.x, to.y) return free, V3(x, y, to.z) end return true, V3(clampx(to.x), max(-L.half, min(L.half, to.y)), to.z) end,
 }
 GwNavTagLayerCostTable = { create = function () return {} end, destroy = NOP, forbid_layer = NOP, allow_layer = NOP, set_layer_cost_multiplier = NOP }
 GwNavTraverseLogic = { create = function () return {} end, destroy = NOP, set_navtag_layer_cost_table = NOP, set_cost_map_multiplier_table = NOP }
@@ -67,18 +75,30 @@ GwNavSpawnPoints = {
 	get_count = function (s) return s.n, 3 end,
 	get_triangle_count = function () return 12 end,
 	get_spawn_point_position = function (_, _, g, sub)
+		if FL.on then local x, y = FL.spot(g, sub, L.group) return true, V3(clampx(x), y, 0) end
 		local side = math.random() < 0.5 and -1 or 1
 		return true, V3(clampx((g - 1) * L.group + math.random() * L.group), side * (SUB[sub] + math.random() * 3), 0)
 	end,
 	get_group_from_position = function (s, _, p)
 		local g = max(1, min(s.n, floor(clampx(p.x) / L.group) + 1))
-		return true, g, abs(p.y) < 7 and 1 or abs(p.y) < 11 and 2 or 3
+		return true, g, FL.on and FL.sub(p.x, p.y) or abs(p.y) < 7 and 1 or abs(p.y) < 11 and 2 or 3
 	end,
 	generate_occluded_points = function () return true end,
 	-- points of the group that no player can see: past a bend of the real path, or in a side room (outer subgroups)
 	get_occluded_points = function (_, _, g, sub, from)
 		local out = { n = 0 }
 		local n = sub == 1 and 4 or 3
+		if FL.on then                                        -- any floor of the group that nobody sees; a few tries
+			local list = FL.spots(g, sub, L.group)
+			for _ = 1, #list > 0 and 12 or 0 do
+				if out.n >= n then break end
+				local x, y = FL.place(list[math.random(#list)])
+				local seen = false
+				for j = 1, #from do if visible_between(from[j].x, x) and FL.sight(from[j].x, from[j].y, x, y) then seen = true break end end
+				if not seen then out.n = out.n + 1 out[out.n] = V3(clampx(x), y, 0) end
+			end
+			return out
+		end
 		for i = 1, n do
 			local x, side = clampx((g - 1) * L.group + (i - 0.5) * L.group / n), ((g * 7 + i * 3 + sub) % 2) * 2 - 1
 			local hidden_room = sub > 1 and ((g * 31 + sub * 17 + i * 7) % 10) < W.cfg.side_room_share * 10
@@ -139,6 +159,7 @@ SETMOD("scripts/extension_systems/health/health_extension_base", HealthExtension
 local SpawnerMeta
 local function new_spawner(x, y, groups, no_specials)
 	local E = require("scripts/extension_systems/minion_spawner/minion_spawner_extension")
+	if FL.on then x, y = FL.near(clampx(x), y) end
 	local u = { pos = V3(clampx(x), y, 0), spawner = true }
 	POSITION_LOOKUP[u], ALIVE[u] = u.pos, true
 	local e = E:new({ is_server = true, nav_world = "nav", owner_system = { enable_update_function = function () W.busy_spawners[u.ext] = true end, disable_update_function = function () W.busy_spawners[u.ext] = nil end } }, u)
@@ -154,13 +175,15 @@ function SpawnerSystem:spawners_in_range(pos, r)
 	for i = 1, #W.spawners do local s = W.spawners[i] local p = s:position() local dx, dy = p.x - pos.x, p.y - pos.y if dx * dx + dy * dy <= r * r then out[#out + 1] = s end end
 	return out
 end
--- a group named by an event does not exist as data here; the first request places its spawners around the event arena
+-- a group named by an event stands where the map has it (h40.levels places); one that is not there is placed around the event arena
 function SpawnerSystem:spawners_in_group(g)
 	local list = W.spawner_groups[g]
 	if not list then
 		list = {}
+		local real = L.spawners and L.spawners[g]
+		for i = 1, real and #real or 0 do list[i] = new_spawner(real[i][1], FL.on and real[i][2] or max(-L.half, min(L.half, real[i][2])), { g }) end
 		local at = W.arena_x or (W.players[1] and W.players[1].pos.x) or 0
-		local n = math.random(W.cfg.event_spawners[1], W.cfg.event_spawners[2])
+		local n = real and #real > 0 and 0 or math.random(W.cfg.event_spawners[1], W.cfg.event_spawners[2])
 		for i = 1, n do
 			local a = math.random() * 2 * math.pi
 			local d = W.cfg.event_spawner_dist[1] + math.random() * (W.cfg.event_spawner_dist[2] - W.cfg.event_spawner_dist[1])
@@ -259,6 +282,7 @@ local function spawn_unit(_, _, template_name, position, rotation, _, d)
 		ALIVE[prop], POSITION_LOOKUP[prop] = true, position
 		return prop, 0
 	end
+	if FL.on then local x, y = FL.near(clampx(position.x), position.y) position = V3(x, y, 0) end
 	local u = { pos = V3(clampx(position.x), position.y, 0), rot = rotation, breed = breed, born = W.t, minion = true, source = d.spawn_source or W.source, group_id = d.optional_group_id, yoff = position.y }
 	W.uid = W.uid + 1
 	u.id = W.uid
@@ -283,7 +307,8 @@ local function spawn_unit(_, _, template_name, position, rotation, _, d)
 	BLACKBOARDS[u] = bb
 	u.bb = bb
 	ScriptUnit.set_extension(u, "unit_data_system", W.make_minion_unit_data(u, breed))
-	W.side_system:on_add_extension("world", u, "SideExtension", { side_id = d.side_id, breed = breed })
+	-- registered, or shouts and taunts do not find it: they only reach units on the side's list of targets
+	W.side_system:register_extension_update(u, "SideExtension", W.side_system:on_add_extension("world", u, "SideExtension", { side_id = d.side_id, breed = breed }))
 	local health = Managers.state.difficulty:get_minion_max_health(breed.name) * (d.optional_health_modifier or 1)
 	local hit_mass = breed.hit_mass
 	if type(hit_mass) == "table" then hit_mass = Managers.state.difficulty:get_table_entry_by_challenge(hit_mass) end
@@ -313,7 +338,7 @@ local function spawn_unit(_, _, template_name, position, rotation, _, d)
 	return u, 0
 end
 W.spawn_unit = spawn_unit
-W.nav_ext = { nav_world = function () return "nav" end, traverse_logic = function () return {} end, is_using_smart_object = function () return false end, failed_move_attempts = function () return 0 end, latest_position_on_nav_mesh = function () return nil end, enabled = function () return true end, set_enabled = NOP, stop = NOP }
+W.nav_ext = { move_medium = function () return "ground" end, nav_world = function () return "nav" end, traverse_logic = function () return {} end, is_using_smart_object = function () return false end, failed_move_attempts = function () return 0 end, latest_position_on_nav_mesh = function () return nil end, enabled = function () return true end, set_enabled = NOP, stop = NOP }
 W.behavior_ext = { prioritize_staggered_update = NOP, behavior_state_event = NOP, get_current_tree_and_node_id = function () return "", "" end, running_action = function () return nil end }
 W.anim_ext = { anim_event_1p = NOP, anim_event_with_variable_floats = NOP, anim_event_with_variable_floats_1p = NOP, anim_event_with_variable_float_1p = NOP, anim_event_with_variable_int = NOP, inventory_slot_wielded = NOP, anim_event = NOP, has_anim_event = function () return false end, anim_event_with_variable_float = NOP, set_variable = NOP }
 W.loco_ext = { current_velocity = function () return V3(0, 0, 0) end, set_wanted_velocity = NOP, movement_type = function () return "" end }

@@ -15,8 +15,9 @@ are encrypted (see "What is encrypted"). A hobby project, not connected to Fatsh
 |---|---|
 | build | a JSON file (format in `h40/builds.py`), `mine` (the last logged run), `mine:<run id>`, or `community:<match>:<slot>` |
 | `-n` | missions per build. 60 separates clear differences; use 150+ for close ones |
-| `--skill`, `--team-skill` | how well you / your team-mates play: 0 = typical rank-40 player, +1 = better than about 84%, -1 = worse than about 84% |
-| `--coordination` | how well the four work together, same scale |
+| `--skill`, `--team-skill` | handling and awareness of the seat under test / of the team-mates: 0 = typical rank-40 player, +1 = better than about 84%, -1 = worse than about 84% |
+| `--coordination` | how well all four listen, same scale |
+| `--drilled` | instead of these three: four players with ordinary hands who know what to do and listen to each other (`calib.DRILLED`) |
 | `--team` | JSON list of three team-mates; otherwise real community teams are drawn |
 | `--faction`, `--mutators` | fix the order; otherwise real rank-40 combinations are drawn |
 
@@ -32,16 +33,27 @@ but not simulated.
 | Talents, blessings, perks, curios, buffs, health, toughness, wounds, corruption | game scripts |
 | Weapon actions, damage, armour, crits, cleave, stagger, projectiles, flames, chain lightning, abilities | game scripts |
 | Enemy attacks, their timing, reach, targeting, attack limits, suppression, dodge rules, kill effects | game scripts and data |
-| Walking, line of sight, where enemies stand | **simplified**: a corridor with the real path's length and bends, no doors, ledges or furniture |
+| Walking and line of sight | the map's real walkable floor with its walls, side rooms and heights, unrolled along the main path (see "Real floors"); not fitted yet. Only maps whose floor has been read are played |
+| Where stations, rescue points, objectives and the spawners of their waves are | the game's level files (`h40/levels.py`) |
 | The player at the keyboard | **a model** (`h40/lua/agent.lua`): `SKILL` and `COORD` tables |
-| How often an enemy that could strike really does (`press` in `h40/sim.py`) | **fitted**, see below |
+| Where melee enemies stand and when they strike | the game's slot system and behaviour trees (`h40/lua/slots.lua`) |
+| How often bosses, guns, snipers, hazards and grabs that could strike really do (`press` in `h40/sim.py`) | **fitted**, see below |
+
+**Three dials per player** (`A.SKILL`, `A.AWARE`, `A.COORD` in `agent.lua`), each a standard score: `handling` (aim, dodging, blocking, reactions),
+`awareness` (when to use what, whom to go for, where to stand, what to save) and `listening` (how well one keeps to the plan). Whoever listens
+is lifted towards the most aware of the four: by 15% of the way for the typical player, half the way at +1.5. How well the group plays together
+follows from how well its members listen. A build may bring its own three numbers.
+
+**Enemies in melee** take one of the game's slots round a player: 9 for ordinary ones, 8 medium, 5 large, and big ones keep neighbours free. Whoever
+finds none waits 4.5 m away or more. From a standstill they strike only within about 3 m of somebody who is not backing away, on the move only with
+a slot, and they do not walk through each other.
 
 **Whom the players go for:** whatever is closest comes first. Up close, ragers, maulers,
 crushers, trappers, mutants and poxbursters come before the horde around them and before far away specials and elites; with somebody at
 one's throat, anything beyond 14 m waits (for builds with a strong gun or staff: with two or more). Those builds also look further, because
 real Psykers and Veterans kill the most specials. Better players look a little further and pick the pressing target more often.
 
-**Team roles** come in with the coordination dial: hardly there at 0 (10%), 0.3 at +1, 0.6 at +2, 0.9 at +3. Rare in ordinary groups,
+**Team roles** come in with the listening dial: hardly there at 0 (10%), 0.3 at +1, 0.6 at +2, 0.9 at +3. Rare in ordinary groups,
 common in well drilled ones.
 
 | role | who | what changes |
@@ -59,16 +71,37 @@ syringe does the same for one friend who is down or netted.
 **The front line gets hit more.** Ogryn, Sister, Arbites, Skitarius, Zealot and Hive Scum avoid fewer blows than a Veteran or Psyker of the
 same skill (`A.FRONT` in `agent.lua`): with equal chances for all they lost only half to two thirds of the health real ones lose.
 
-**Always on the move.** Nobody stands still in a fight (`A.KITE` in `agent.lua`): players walk at about 3 m/s whether one enemy is at them or
-six, and side-step more slowly while they hold a spot. With something within 5 m they dodge every few seconds just to stay out of reach,
-better players a little more often. Nobody walks up to four or more: they let them come and give way while killing them, the guard less than
-the others. In return an enemy that could strike does so about half the time, no longer a quarter, and playing together well does not
-lower that any more. That share is a first guess and still has to be fitted. New since the numbers below were taken.
+**Always on the move.** Nobody stands still in a fight (`A.KITE` in `agent.lua`): players walk at about 3 m/s and dodge every few seconds while
+something is within 5 m. Ogryn, Zealot and Sister walk into a crowd, the others go at the Ogryn's pace. Without toughness most step back for a
+moment. An Ogryn with the taunt never gives ground, since all he has on him would come along; only fire and vomit move him. Blows come in
+bursts: some three seconds of swinging, whatever the weapon, then about two of dodging and looking round.
+
+**Places** (`A.PLACE`). In a group that listens they are measured from the Ogryn in front: Veteran 10 to 12 m behind him while there are specials to
+look for, 5 to 10 m with a boss or without specials; Psyker 10 to 12 m; the others about 5 m, going back as far as the Psyker when something turns up
+behind. An ordinary group just stays together, some 4 m from its middle.
 
 **Hanging back.** With one health segment left the next knockdown is death. A Veteran, a Psyker and a Hive Scum who lives off his gun then stay
-some 4 m behind the others (`A.BEHIND`) until a Medicae station or a syringe has given a segment back: gun or staff in hand, the blade only
-for what gets to them, dodging from 7 m on, and no running into a crowd to help while somebody else can. Good players remember it more often
-(`careful`). Everybody else fights on as before, and so does the last one standing. New since the numbers below were taken.
+10 m or more behind the Ogryn until a segment is given back, and do not run into a crowd to help while somebody else can (`careful`).
+Everybody else fights on as before, and so does the last one standing.
+
+**Moving on and falling back** (`M.safe_to_leave`, `M.under_fire` in `mission.lua`). The group clears up before it goes on and leaves only an
+ordinary trickle horde behind: up to 10 of the horde and 2 melee elites, at most 2 gunners and 2 plasma gunners, no boss, no special in sight, no
+burster to be heard, no shotgunner or reaper. It falls back only when gunmen are firing and neither smoke nor a shield is up or can be had.
+
+**Abilities and blitzes** each have a rule of their own (`h40/lua/uses.lua`, one line apiece): shout and taunt whenever they are ready and there is
+something to fight, the Psyker's shield over the group in any real fight, smoke under the Ogryn or one's own feet, big grenades only for a mass of
+elites with Crushers among them. Once the moment has come it takes a player about four seconds to think of it, half that in serious trouble
+(`ability_think`). Trouble of others counts next to one's own (`save` in `A.COORD`). The shield stops bullets, nets, flames and vomit from
+outside and breaks after 20 hits. As in the game, enemies do not see through the thick of a smoke cloud (4.5 m).
+
+**Healing.** A station has 1.75 charges on average, handed out as in the game. The next one goes to whoever is on the last segment, then to those who
+can take the least (Psyker, Veteran, Skitarius, Hive Scum), then to the sturdy ones if badly hurt; with all in decent health it is left for later
+and the group comes back up to 60 m for it (`M.next_patient`). A med crate is for two players below half and a huge horde or a boss with many others.
+
+**The dead** wait at the map's first rescue point more than 25 m ahead of the foremost, from 40 m on with the game's three guards. Rescue points
+and stations stand where each map has them (`h40.levels places` reads them from the level files). At objectives one of the four has no hands free about half the time.
+
+All of this is new since the numbers below were taken.
 
 **Ammunition is the Veteran's first.** Others take a pack only when it would not fit into the Veteran's reserve any more, also when both are
 low (`M.claims` in `mission.lua`). A group that plays together always keeps to that, an ordinary one seven times out of ten; otherwise
@@ -91,13 +124,26 @@ New since the numbers below were taken.
 A second player of a class, or a missing class, is filled by who suits best (`A.duties` in `agent.lua`). To switch roles alone:
 `"cfg":{"coord_values":{"roles":0}}`, 0 to 1.
 
+## Real floors
+
+`h40/floors.py` reads the walkable ground of a map from the game's NavData files (Gameware Navigation: cells of 3.04 m, triangles, a height for every
+corner) and unrolls it along the main path as a grid of half metres. The simulator keeps its coordinates (metres along the path, metres to the side)
+and gets walls, narrow places, side rooms and different heights for them. `h40/lua/floor.lua` does the rest: whoever walks slides along walls and
+goes round them, sight ends at walls (crates and pillars are looked over), enemies and spawners stand on floor, and the game's slot system
+finds out by itself which places round a player are free. On Vigil Station Oblivium there is about 310 m2 of floor within 15 m of the path.
+
+Left out: jumping down ledges, climbing, doors that are shut, and anything one can hide behind that is not a hole in the floor (`clutter_floor`, a guess).
+Where the path doubles back, ground belongs to the nearer stretch only. A map without a file in `data/floors` is not played.
+
+    py -3.13 -E -m h40.floors [mission ...]                # after a patch that changes maps; then h40.vault pack
+
 ## How it was fitted, and how well it matches
 
 Real players: 300 rank-40 missions, 1,074 player runs over 5 minutes (community dump). Simulated: 120 missions of real community teams
 with random skill and coordination, 2026-12-29 (`diag/fit.py`, `diag/validate.py`, `diag/weapfit.py`), drawn after the last change.
 
 Fitted by hand on totals only: how often enemies get a blow in (`press`: trash, elites, bosses, guns, hazards, grabs), walking speeds,
-the share of packs a group walks past (`bypass`), station places, the strength of the two dials (`diag/spread.py`), how long an ability
+the share of packs a group walks past (`bypass`), the strength of the dials (`diag/spread.py`), how long an ability
 lies ready, the rhythm of melee (bursts and breathers), how far a swing reaches (`D.SWEEP_REACH`), the share of
 ammunition packs found (`ammo_found`, 28 a won run) and the
 typical player's dodge and reaction values. **No number was fitted for a class, weapon or talent.** Where a weapon was off, the reason
@@ -154,15 +200,14 @@ with `all_damage` (added when the data is loaded).
 - Weapons furthest off (`diag/weapfit.py`): **thunder hammer -23 to -47%** (its owners hunt bosses far better than the simulated ones),
   lightning staff -27 to -42%, flamers and needle pistol about -20%; Ogryn's grenade launchers +30 to +75% and shields about +40%.
 - **Survival by class and weapon is only roughly right**; do not rank builds by health lost alone.
-- **The coordination dial is an assumption.** Nothing in the data says how good real groups at +2 are. Team roles alone made no
+- **The awareness and listening dials are assumptions.** Nothing in the data says how good real groups at +2 are. Team roles alone made no
   measurable difference (45 missions: 81% against 83% of the map).
 - Simulated teams differ less in how fast they kill than real ones do (spread 0.21 against 0.30).
-- `press` is below 1 (0.5: an enemy with a chance to strike takes every second one). It stands for everything the corridor leaves out: doors,
-  ledges, detours, crowding, target changes. Enemies can also stand inside each other, so more of them get close than in the game.
-  Builds that live off specific terrain or positions cannot be judged.
+- Everything below "How it was fitted" was measured before the real floors, on a plain corridor. `press` (bosses, guns, snipers, hazards, grabs) was fitted there and stands
+  for part of what that left out, so it has to be fitted again. Builds that live off specific terrain or positions cannot be judged.
 - Not simulated: barrels and other hazards, stims other than corruption, the Sister's buff-drone pulses, friendly blocking of shots, dashes
   (Chordclaw, syringe and charges strike without the leap).
-- Objective timing is assumed (`missions.py`, `ARENAS`).
+- How long objectives take and when their waves come is assumed (`missions.py`, `ARENAS`); where they are is known for most (`h40.levels places`).
 - Runs with the same seed are not identical, only statistically the same. Very rarely a mission never ends; it is given up and reported.
 
 ## Where it runs
