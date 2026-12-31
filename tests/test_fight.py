@@ -397,10 +397,11 @@ def t_real_floor():
     """a stretch of a mission on the real floor of three maps: the group fights its way on and nobody stands in a wall"""
     for m in ('hm_cartel', 'dm_stockpile', 'core_research'): _on_floor(m)
 def _on_floor(m):
-    j = calib.jobs(1, 3)[0]; rt = sim.new(); rt.execute("""M.probe_every, SEEN = 10, { off = 0, n = 0 } function STAGE(t, x) local function see(p, who) SEEN.n = SEEN.n + 1 if not FL.ok(p.x, p.y) then SEEN.off, SEEN.who = SEEN.off + 1, who .. string.format(" %.1f %.1f", p.x, p.y) end end
-      for i = 1, #W.players do local p = W.players[i] if not p.gone then p.health:set_unkillable(true) see(p.pos, "player") end end for i = 1, #W.enemies do local e = W.enemies[i] if HEALTH_ALIVE[e] then see(e.pos, e.breed.name) end end SEEN.x = x end""")
+    j = calib.jobs(1, 3)[0]; rt = sim.new(); rt.execute("""M.probe_every, SEEN = 10, { off = 0, n = 0, idle = 0, longest = 0, best = 0, near = 0 } function STAGE(t, x) local function see(p, who) SEEN.n = SEEN.n + 1 if not FL.ok(p.x, p.y) then SEEN.off, SEEN.who = SEEN.off + 1, who .. string.format(" %.1f %.1f", p.x, p.y) end end
+      for i = 1, #W.players do local p = W.players[i] if not p.gone then p.health:set_unkillable(true) see(p.pos, "player") end end for i = 1, #W.enemies do local e = W.enemies[i] if HEALTH_ALIVE[e] then see(e.pos, e.breed.name) if e.bb.perception.aggro_state == "aggroed" and math.abs(e.pos.x - x) < 20 then SEEN.near = t end end end
+      if x > SEEN.best + 1 or t - SEEN.near < 1 then SEEN.best, SEEN.since = math.max(SEEN.best, x), t end SEEN.longest = math.max(SEEN.longest, t - (SEEN.since or t)) SEEN.x = x end""")
     r = sim.run(rt, j['team'], havoc.order(m, 'renegade', calib.orders()[0]), 5, maxt=130., probe=rt.globals().STAGE); s = rt.globals().SEEN; kills = sum(p['kills'] for p in r['players'])
-    check(m + ': nobody stands in a wall', s.off == 0, '%d of %d, %s' % (s.off, s.n, s.who)); check(m + ': the group fights its way on', kills > 10 and s.x > 40, '%d kills, %.0f m in 130 s' % (kills, s.x))
+    check(m + ': nobody stands in a wall', s.off == 0, '%d of %d, %s' % (s.off, s.n, s.who)); check(m + ': the group fights its way on', kills > 10 and s.x > 15 and s.longest < 25, '%d kills, %.0f m in 130 s, %.0f s at most without a step forward or an enemy near' % (kills, s.x, s.longest))      # how far depends on the hordes that come; standing about with nothing to fight does not
 def t_friend():
     """whoever had just given a team-mate the syringe still had him as a target and struck at him"""
     rt, g = arena(); rt.execute(STEP); r = rt.eval("""function() local u, p = W.players[1], W.players[2] for i = 1, 2 do local e = FOE("chaos_newly_infected", 1.5 + i) e.health:set_unkillable(true) end p.gone = false p.pos.x, p.pos.y = 61, 1 P.wield(u, "slot_primary", W.t) STEP(1, true)
