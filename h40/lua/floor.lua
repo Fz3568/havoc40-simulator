@@ -217,7 +217,9 @@ end
 
 ---------------------------------------------------------------- where things can appear
 -- the floor of ten metres of path, sorted by how far one walks from it: the game's three subgroups
-local NEAR, MID = 32, 52                                     -- quarter metres: 8 and 13 m
+-- (main_path_settings.lua: up to 25, 50 and 75 m of walking). What lies further to the side than the plan shows is not there: a ring without
+-- floor on the plan gets no packs, they would stand in rooms nobody walks into
+local NEAR, MID = 100, 200                                   -- quarter metres: 25 and 50 m
 function FL.spots(g, sub, size)
 	local s = spots[g]
 	if not s then
@@ -225,8 +227,7 @@ function FL.spots(g, sub, size)
 		for i = max(0, floor((g - 1) * size * 2)), min(N - 1, floor(g * size * 2) - 1) do for j = 0, R - 1 do local c = i * R + j if H[c] > 0 then local l = s[K[c] < NEAR and 1 or K[c] < MID and 2 or 3] l[#l + 1] = c end end end
 		spots[g] = s
 	end
-	for k = sub, 1, -1 do if #s[k] > 0 then return s[k] end end
-	return s[2][1] and s[2] or s[3]
+	return s[sub]
 end
 function FL.spot(g, sub, size) local l = FL.spots(g, sub, size) local c = l[1] and l[random(#l)] or snap((g - 0.5) * size, 0) return place(c) end
 FL.place, FL.cell, FL.snap = place, cell, snap

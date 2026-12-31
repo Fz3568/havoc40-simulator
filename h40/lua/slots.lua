@@ -102,7 +102,7 @@ function SL.chooses(e)                                       -- does its behavio
 	local c = choosers[b.name]
 	if c == nil then
 		c = false
-		if not b.tags.monster and not b.is_boss and e.kind ~= "captain" then
+		if e.kind ~= "captain" then                            -- their weapons come and go with their phases
 			local needs = SL.needs(b)
 			for _, list in ipairs({ e.moves.stand, e.moves.move }) do for i = 1, #list do local w = needs[list[i].name] if w and w.choice and list[i].a.considerations and list[i].a.utility_weight then c = true end end end
 		end

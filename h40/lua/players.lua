@@ -172,7 +172,9 @@ function PL.rescue(u, by, t)
 	FL.put(u.pos, by.pos.x + 1, by.pos.y, 13)
 	Toughness.recover_max_toughness(u, "respawn", true)
 	local s = u.ud:write_component("slot_secondary")
-	if (s.max_ammunition_reserve or 0) > 0 then s.current_ammunition_reserve = max(s.current_ammunition_reserve, math.floor(s.max_ammunition_reserve * 0.5)) end
+	-- a fresh body has a full clip, half of the reserve and no grenades (game_mode_settings_coop_complete_objective.lua: respawn)
+	if (s.max_ammunition_reserve or 0) > 0 then s.current_ammunition_reserve = math.ceil(s.max_ammunition_reserve * 0.5) end
+	if u.ability and u.ability:uses_ability_charges("grenade_ability") then u.ability:set_ability_charges("grenade_ability", 0) end
 	-- no "player_unit_spawned" here: the Havoc order and the mutators hang their buffs on a fresh body, but this one still wears them. Triggering
 	-- it took another 35% of the maximum health with every rescue, below zero after the second
 end

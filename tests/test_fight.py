@@ -308,7 +308,7 @@ def t_hang_back():
     check('the front line does not hang back, nor the last one standing', 'veteran yes' in r and 'ogryn no' in r and 'alone no' in r, r)
 def t_openings():
     """playing together well does not make enemies strike less"""
-    check('teamwork gives no discount on enemy strikes', sim.CFG['opening_coord'] == 0)
+    check('nobody gets a discount on enemy strikes', not any(k.startswith('opening') or k == 'press' for k in sim.CFG))
 def t_bypass():
     """the rule for packs a group walks past looked for the wrong label, so every pack on the map was fought"""
     j = calib.jobs(4, 11)[1]; r = [sim.run(sim.new(), j['team'], havoc.order(m, 'renegade', calib.orders()[0]), 7, maxt=20.) for m in ('hm_cartel', 'dm_stockpile', 'core_research')]
@@ -420,6 +420,32 @@ def t_steps_up():
       u.frail, u.in_cover, u.nearest, u.nearest_d, u.rest_until, W.anchor.fall_back = nil, nil, e, 4, nil, nil local was = u.build.archetype u.build.archetype = "veteran" local out = {}
       out[1] = A.steps_up(u, W.t) u.rest_until = W.t + 1 out[2] = A.steps_up(u, W.t) u.rest_until = nil l.pos.x = 45 out[3] = A.steps_up(u, W.t) u.build.archetype = "zealot" out[4] = A.steps_up(u, W.t) u.build.archetype = was return unpack(out) end""")()
     check('one steps up beside the front man, not past him, and not in a break', tuple(map(bool, r)) == (True, False, False, True), str(r))
+def t_threat():
+    """enemies did not care who hurt them, so every elite went for whoever stood nearest: the Ogryn got ten times the blows of the others"""
+    rt, g = arena(); rt.execute(STEP); r = rt.eval("""function() local e = FOE("renegade_executor", 4) local a, b = W.players[1], W.players[2] b.gone = false a.pos.x, a.pos.y, b.pos.x, b.pos.y = 60, 0, 58, 3 e.speed = 0 e.bb.perception.lock_target = false for i = 1, 2 do W.players[i].health:set_unkillable(true) end
+      local function who() return e.target == a and "near" or e.target == b and "far" or "nobody" end STEP(1) local first = who() local hurt = require("scripts/utilities/threat")
+      local top = 0 for i = 1, 200 do e.perception:add_threat(b, 150, "ranged") top = math.max(top, e.perception:threat(b)) STEP(0.05) end local then_ = who() local before = e.perception:threat(b) STEP(1) return first, then_, top, before - e.perception:threat(b) end""")()
+    check('an elite goes for whoever hurts it', r[0] == 'near' and r[1] == 'far' and r[2] == 10 and 4 < r[3] < 6, str(r))
+def t_rings():
+    """sleeping packs of the outer rings (25 to 75 m of walking) were put 8 to 24 m from the path, all of them on top of the group"""
+    rt = sim.new(); L = missions.level('hm_cartel'); rt.execute('W.level.length = %f' % L['length']); rt.globals().FL.load(*missions.floor('hm_cartel'))
+    r = rt.eval("""function() local n = { 0, 0, 0 } local bad = 0 for g = 1, 100 do for sub = 1, 3 do local c = GwNavSpawnPoints.get_triangle_count(nil, g, sub) if c > 0 then n[sub] = n[sub] + 1 local _, p = GwNavSpawnPoints.get_spawn_point_position(nil, nil, g, sub) if FL.sub(p.x, p.y) ~= sub then bad = bad + 1 end end end end return n[1], n[2], n[3], bad end""")()
+    check('packs stand in the ring the game drew for them', r[0] > 90 and r[1] < r[0] and r[2] < r[1] and r[3] <= 6, str(r))
+def t_grab_spread():
+    """two hounds could go for the same player at once; in the game the second one looks for somebody else for a while"""
+    rt, g = arena(); rt.execute(STEP); r = rt.eval("""function() for i = 2, #W.players do W.players[i].gone = true end local a, b = W.players[1], W.players[2] local I = a.ai_ext STEP(0.2) local before = I:attack_allowed("disabling") local e = FOE("chaos_hound", 20) b.gone = false STEP(0.6) return before, I:attack_allowed("disabling"), e.target == a end""")()
+    check('a hound keeps the next grabber off its target', r[0] and r[2] and not r[1], str(r))
+def t_back():
+    """whoever was rescued still had his grenades"""
+    rt, g = arena(); rt.execute(STEP); r = rt.eval("""function() local u, by for i = 1, #W.players do local p = W.players[i] if p.ability:uses_ability_charges("grenade_ability") and p.ability:max_ability_charges("grenade_ability") > 0 then u = p end end for i = 1, #W.players do if W.players[i] ~= u then by = W.players[i] end end
+      STEP(0.2) PL.die(u, W.t) u.hogtied = true PL.rescue(u, by, W.t) return u.ability:remaining_ability_charges("grenade_ability") end""")()
+    check('a rescued player has no grenades', r == 0, str(r))
+def t_acts():
+    """guns, snipers, grabbers and throwers rolled dice whether to act; in the game they act whenever their conditions hold"""
+    for breed, d, what, least, most in (('renegade_sniper', 30, 'shot sniper', 4, 8), ('renegade_gunner', 15, 'shot renegade_gunner', 120, 400), ('renegade_grenadier', 18, 'grenade renegade_grenadier', 2, 6), ('cultist_grenadier', 18, 'grenade cultist_grenadier', 1, 3),
+                                        ('cultist_flamer', 14, 'sprayed', 8, 60), ('renegade_netgunner', 12, 'net', 1, 2), ('chaos_hound', 14, 'pounce', 1, 3), ('cultist_mutant', 14, 'mutant grab', 2, 6), ('chaos_beast_of_nurgle', 9, 'sprayed', 5, 80), ('chaos_spawn', 8, 'spawn grab', 1, 3)):
+        rt, g = arena(); rt.execute(STEP); n = rt.eval("""function(b, d, what) local s0 = E.stats[what] or 0 local e = FOE(b, d) e.health:set_unkillable(true) W.players[1].health:set_unkillable(true) STEP(20) return (E.stats[what] or 0) - s0 end""")(breed, d, what)
+        check(breed + ' acts by the game\'s conditions', least <= n <= most, '%s %d times in 20 s' % (what, n))
 def t_pairs():
     """both builds of a comparison play the same missions with the same team-mates"""
     b = calib.jobs(1, 1)[0]['team'][0]; J = compare.jobs([b, dict(b, name='other')], 6, seed=3); A, B = J[::2], J[1::2]

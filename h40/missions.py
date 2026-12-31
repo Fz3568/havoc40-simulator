@@ -2,7 +2,8 @@
 
 The wave contents are the game's own terror events and run through the game's own terror-event manager. When they fire is
 level-flow data that is not readable offline. ARENAS: (guessed path fraction, seconds of objective work, events); the real place comes from the
-events' own spawners where they are known.
+events' own spawners where they are known. The seconds are guessed too, but for what runs on a clock in the game's
+objective templates: Silo Cluster's lift takes 118 s.
 Names are the game's: random groups pick one of their events, as the level flow does.
 """
 import base64, json, math, os, zlib
@@ -16,7 +17,7 @@ ARENAS = {
  'dm_forge': [(.45, 170, ['event_workers_hub_guards', 'dm_forge_survive_trickle', 'dm_forge_survive_trickle']), (.93, 260, ['dm_forge_demolition_corruptor_a', 'dm_forge_demolition_corruptor_b', 'dm_forge_demolition_corruptor_c', 'dm_forge_demolition_corruptor_d', 'event_foundry_finale'])],
  'dm_propaganda': [(.45, 180, ['event_dunes_start', 'event_dunes_wave_1', 'event_dunes_wave_2']), (.93, 240, ['dm_propaganda_demo_wave_1', 'dm_propaganda_demo_wave_2', 'event_demo_final'])],
  'dm_rise': [(.40, 170, ['dm_rise_lugging_a', 'dm_rise_lugging_a']), (.65, 100, ['dm_rise_hacking_a', 'dm_rise_hacking_b']), (.93, 220, ['dm_rise_demo_survival_a', 'demo_trickle_start_side_a', 'demo_trickle_end_side_a', 'escape_trickle_a_1'])],
- 'dm_stockpile': [(.45, 180, ['dm_stockpile_mid_event_1', 'dm_stockpile_mid_event_2']), (.93, 240, ['dm_stockpile_demo_wave_1', 'dm_stockpile_demo_wave_2', 'event_demo_stockpile_horde_escape'])],
+ 'dm_stockpile': [(.45, 118, ['dm_stockpile_mid_event_1', 'dm_stockpile_mid_event_2']), (.93, 240, ['dm_stockpile_demo_wave_1', 'dm_stockpile_demo_wave_2', 'event_demo_stockpile_horde_escape'])],
  'fm_armoury': [(.45, 170, ['event_gauntlet_armoury_guard', 'fm_armoury_gauntlet_wave_main', 'fm_armoury_gauntlet_wave_final']), (.93, 260, ['fm_armoury_fortification_wave_1', 'fm_armoury_fortification_wave_final'])],
  'fm_cargo': [(.45, 170, ['fm_cargo_hacking_wave_1', 'fm_cargo_hacking_wave_2']), (.93, 270, ['event_fortification_guard_a', 'fm_cargo_fortification_wave_1', 'fm_cargo_fortification_wave_1', 'fm_cargo_fortification_monsters', 'fm_cargo_fortification_wave_1'])],
  'fm_resurgence': [(.45, 190, ['fm_resurgence_wave_1', 'fm_resurgence_wave_2', 'fm_resurgence_wave_3', 'event_luggable_finale']), (.93, 270, ['event_traitor_base_guards', 'fm_resurgence_fort_wave_1', 'fm_resurgence_fort_wave_2', 'fm_resurgence_fort_wave_3', 'event_fort_finale'])],

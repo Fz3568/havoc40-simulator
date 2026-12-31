@@ -688,7 +688,7 @@ local function react(u, t)
 				local d = max(0.1, sqrt(dx * dx + dy * dy))
 				local dot = (dx * (u.face_x or 1) + dy * (u.face_y or 0)) / d
 				local load = max(0, u.close - 2) * 0.05 + (dot < -0.2 and 0.5 or dot < 0.4 and 0.2 or 0) + (u.helping and 0.35 or 0) + (u.casting and 0.3 or 0)
-				load = load + (A.FRONT[u.build.archetype] or 0)
+				load = load + (A.FRONT[u.build.archetype] or 0) * (W.cfg.front_load or 1)
 				if a.grab or a.sniper then load = load * 0.35 end             -- hounds, trappers, mutants and snipers announce themselves loudly
 				local kind = a.grab and "grab" or a.sniper and "sniper" or a.burst and "burst" or a.blast and "blast" or a.ground and "ground" or tags.monster and "monster" or (tags.elite or tags.ogryn or e.kind == "captain") and "heavy" or "light"
 				E.count("seen " .. kind)

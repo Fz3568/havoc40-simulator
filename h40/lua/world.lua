@@ -73,7 +73,7 @@ local SUB = { 0, 7, 11 }                                 -- the game's three sub
 GwNavSpawnPoints = {
 	create = function (_, group) return { n = group.n } end, destroy = NOP,
 	get_count = function (s) return s.n, 3 end,
-	get_triangle_count = function () return 12 end,
+	get_triangle_count = function (_, g, sub) return FL.on and min(12, #FL.spots(g, sub, L.group)) or 12 end,
 	get_spawn_point_position = function (_, _, g, sub)
 		if FL.on then local x, y = FL.spot(g, sub, L.group) return true, V3(clampx(x), y, 0) end
 		local side = math.random() < 0.5 and -1 or 1
@@ -251,8 +251,24 @@ function Perception:delayed_alert(target, delay) if self.unit.bypassed then retu
 function Perception:is_perception_disabled() return false end
 function Perception:use_action_controlled_alert() return false end
 function Perception:last_los_position(u) return u and u.pos end
-function Perception:threat() return 0 end
-function Perception:add_threat() end
+-- Whoever hurts an enemy draws it (minion_perception_extension): damage times the breed's factor, up to a limit, forgotten at so much a second
+function Perception:threat(u) return self:threats()[u] or 0 end
+function Perception:threats()
+	local T, c = self.threat_units, self.unit.breed.threat_config
+	if not T then T = {} self.threat_units, self.threat_t = T, W.t end
+	local gone = c and not c.decay_disabled and (W.t - self.threat_t) * (c.threat_decay_per_second or 0) or 0
+	self.threat_t = W.t
+	if gone > 0 then for u, v in pairs(T) do T[u] = v > gone and v - gone or nil end end
+	return T
+end
+function Perception:add_threat(u, add, kind)
+	local c = self.unit.breed.threat_config
+	if not c or not u then return end
+	local T, m = self:threats(), c.threat_multiplier or 1
+	local k = kind and c.attack_type_multiplier and c.attack_type_multiplier[kind]
+	if k then m = m + k - 1 end
+	T[u] = math.min((T[u] or 0) + add * m, c.max_threat)
+end
 function Perception:has_line_of_sight() return true end
 function Perception:set_last_los_position() end
 function Perception:set_ignore_alerted_los() end

@@ -37,7 +37,7 @@ but not simulated.
 | Where stations, rescue points, objectives and the spawners of their waves are | the game's level files (`h40/levels.py`) |
 | The player at the keyboard | **a model** (`h40/lua/agent.lua`): `SKILL` and `COORD` tables |
 | Where melee enemies stand and when they strike | the game's slot system and behaviour trees (`h40/lua/slots.lua`) |
-| How often bosses, guns, snipers, hazards and grabs that could strike really do (`press` in `h40/sim.py`) | **fitted**, see below |
+| When guns, snipers, bosses, grenadiers, flamers and grabbers act | the conditions of the game's behaviour trees (`h40/lua/enemies.lua`), no chances. `press` only switches kinds of attack off in tests |
 
 **Three dials per player** (`A.SKILL`, `A.AWARE`, `A.COORD` in `agent.lua`), each a standard score: `handling` (aim, dodging, blocking, reactions),
 `awareness` (when to use what, whom to go for, where to stand, what to save) and `listening` (how well one keeps to the plan). Whoever listens
@@ -142,7 +142,7 @@ Where the path doubles back, ground belongs to the nearer stretch only. A map wi
 Real players: 300 rank-40 missions, 1,074 player runs over 5 minutes (community dump). Simulated: 120 missions of real community teams
 with random skill and coordination, 2026-12-29 (`diag/fit.py`, `diag/validate.py`, `diag/weapfit.py`), drawn after the last change.
 
-Fitted by hand on totals only: how often enemies get a blow in (`press`: trash, elites, bosses, guns, hazards, grabs), walking speeds,
+Fitted by hand on totals only: walking speeds,
 the share of packs a group walks past (`bypass`), the strength of the dials (`diag/spread.py`), how long an ability
 lies ready, the rhythm of melee (bursts and breathers), how far a swing reaches (`D.SWEEP_REACH`), the share of
 ammunition packs found (`ammo_found`, 28 a won run) and the
@@ -203,8 +203,8 @@ with `all_damage` (added when the data is loaded).
 - **The awareness and listening dials are assumptions.** Nothing in the data says how good real groups at +2 are. Team roles alone made no
   measurable difference (45 missions: 81% against 83% of the map).
 - Simulated teams differ less in how fast they kill than real ones do (spread 0.21 against 0.30).
-- Everything below "How it was fitted" was measured before the real floors, on a plain corridor. `press` (bosses, guns, snipers, hazards, grabs) was fitted there and stands
-  for part of what that left out, so it has to be fitted again. Builds that live off specific terrain or positions cannot be judged.
+- Everything below "How it was fitted" was measured before the real floors, on a plain corridor. How often enemies got
+  a blow in was fitted there too and is gone since, so all of it has to be fitted again. Builds that live off specific terrain or positions cannot be judged.
 - Not simulated: barrels and other hazards, stims other than corruption, the Sister's buff-drone pulses, friendly blocking of shots, dashes
   (Chordclaw, syringe and charges strike without the leap).
 - How long objectives take and when their waves come is assumed (`missions.py`, `ARENAS`); where they are is known for most (`h40.levels places`).
