@@ -407,6 +407,19 @@ def t_friend():
     rt, g = arena(); rt.execute(STEP); r = rt.eval("""function() local u, p = W.players[1], W.players[2] for i = 1, 2 do local e = FOE("chaos_newly_infected", 1.5 + i) e.health:set_unkillable(true) end p.gone = false p.pos.x, p.pos.y = 61, 1 P.wield(u, "slot_primary", W.t) STEP(1, true)
       local before, row = p.stat.damage_taken, u.row ~= nil for i = 1, 30 do u.target = p STEP(0.05, true) end return row, p.stat.damage_taken - before, u.stat.swings or 0 end""")()
     check('nobody strikes at the friend he has just helped', r[0] and r[1] == 0, str(r))
+def t_fresh():
+    """the three seconds of swinging went on counting between two fights: whoever met the next enemy struck once and took a break"""
+    rt, g = arena(); rt.execute(STEP); r = rt.eval("""function() local u, short, rests = W.players[1], 0, 0 u.policy = { melee = u.policy.melee, ranged = {} } u.role = "melee" u.health:set_unkillable(true)
+      for k = 1, 12 do u.burst, u.rest_until = nil, nil local first = FOE("chaos_ogryn_executor", 1.6) first.health:set_unkillable(true) for i = 1, 60 do STEP(0.05, true) if u.burst then break end end W.kill(first) W.sweep() STEP(5, true)      -- over after one blow
+        local e = FOE("chaos_ogryn_executor", 1.6) e.health:set_unkillable(true) local n = u.stat.swings u.rest_until = nil local from = nil for i = 1, 160 do STEP(0.05, true) if not from and u.stat.swings > n then from = W.t end if from and u.rest_until and u.rest_until > W.t then rests = rests + 1 short = short + W.t - from break end end
+        W.kill(e) W.sweep() STEP(1, true) end return short, rests end""")()
+    check('a new fight starts with a fresh burst', r[1] >= 4 and r[0] / r[1] > 1.9, 'the first break after %.1f s of swinging on average, %d fights' % (r[0] / max(1, r[1]), r[1]))
+def t_steps_up():
+    """enemies without a place wait 4.5 m off and players backed off from any crowd, so both sides stood apart and only the Ogryn fought"""
+    rt, g = arena(); rt.execute(STEP); r = rt.eval("""function() local u, l = W.players[1], W.players[2] local e = FOE("chaos_newly_infected", 4) l.gone, l.duty, l.side = false, "guard", 1 l.pos.x, l.pos.y = 61, 1 P.wield(u, "slot_primary", W.t)
+      u.frail, u.in_cover, u.nearest, u.nearest_d, u.rest_until, W.anchor.fall_back = nil, nil, e, 4, nil, nil local was = u.build.archetype u.build.archetype = "veteran" local out = {}
+      out[1] = A.steps_up(u, W.t) u.rest_until = W.t + 1 out[2] = A.steps_up(u, W.t) u.rest_until = nil l.pos.x = 45 out[3] = A.steps_up(u, W.t) u.build.archetype = "zealot" out[4] = A.steps_up(u, W.t) u.build.archetype = was return unpack(out) end""")()
+    check('one steps up beside the front man, not past him, and not in a break', tuple(map(bool, r)) == (True, False, False, True), str(r))
 def t_pairs():
     """both builds of a comparison play the same missions with the same team-mates"""
     b = calib.jobs(1, 1)[0]['team'][0]; J = compare.jobs([b, dict(b, name='other')], 6, seed=3); A, B = J[::2], J[1::2]

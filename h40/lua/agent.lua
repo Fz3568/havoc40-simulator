@@ -40,10 +40,11 @@ A.COORD = {
 	place = { .15, 2.6, "p" },                               -- how closely one keeps to one's place behind the Ogryn (A.PLACE); an ordinary group just stays together
 	roles = { .10, 1.35, "p" },                              -- how strictly the four split the work (A.duties): rare in ordinary groups, .6 at +2
 }
-local function resolve(tbl, z, over)
-	local o = {}
+local function resolve(tbl, z, over)                        -- over: fixed values for everybody; cfg.skill_base: another typical value, players still differ
+	local o, base = {}, W.spec.cfg.skill_base or {}
 	for k, d in pairs(tbl) do
-		local v = d[3] == "p" and sigm(logit(d[1]) + d[2] * z) or d[1] * exp(d[2] * z)
+		local typical = base[k] or d[1]
+		local v = d[3] == "p" and sigm(logit(typical) + d[2] * z) or typical * exp(d[2] * z)
 		o[k] = over and over[k] or v
 	end
 	return o
@@ -640,6 +641,7 @@ local function press_attack(u, t)
 	end
 	if tok:sub(1, 1) ~= "~" then u.input:press("weapon_action", tok, tok) end
 	u.pressed_at = t
+	if melee and t - (u.struck_t or -9) > 2 then u.burst = nil end      -- the last fight's clock has run out: this one starts fresh
 	if melee and (tok:find("light_attack") or tok:find("heavy_attack")) then
 		u.burst = u.burst or t + u.sk.burst * (0.4 - log(max(0.05, random())) * 0.6)
 		if t >= u.burst then
@@ -927,6 +929,16 @@ local function crowd_dir(u)                                  -- away from those 
 	if l < 1e-3 then return 0, 0 end
 	return x / l, y / l
 end
+-- Enemies without a place at anybody wait some 4.5 m off (slots.lua), so somebody has to go to them: with a blade out one steps up while
+-- swinging and gives way in the breaks between. The ones who break up crowds do so anywhere, the others beside the front man and only as far as the blade needs
+function A.steps_up(u, t)
+	local e = u.nearest
+	if not W.cfg.step_up or u.slot ~= "slot_primary" or u.frail or u.in_cover or not e or not HEALTH_ALIVE[e] or t < (u.rest_until or 0) or W.anchor.fall_back then return false end
+	if u.nearest_d >= 9 or u.tough:current_toughness_percent() < 0.3 then return false end
+	if A.WALKS_IN[u.build.archetype] then return true end
+	local l = leader()
+	return l and l ~= u and E.dist(l, e) < 6 and (e.pos.x - l.pos.x) * (l.side or 1) < 5 or false      -- 5: a blade reaches 3.3 m, so they stay about level with him
+end
 local function hop(u, t)                                     -- a dodge just to stay out of reach
 	if (u.nearest_d or 99) > (u.frail and A.KITE.far or A.KITE.near) or t < (u.hop_t or 0) or u.casting or u.using or u.in_cover or (u.big_at or 0) > t then return end
 	u.hop_t = t + A.KITE.hop * (0.5 + random()) * exp(-0.2 * (u.z or 0))
@@ -1005,6 +1017,7 @@ local function move(u, t, dt)
 			local lx, ly = -sin(u.arc_dir) * u.circle, cos(u.arc_dir) * u.circle
 			step(u, u.pos.x + lx * 5, u.pos.y + ly * 5, v * A.KITE.hold, dt)
 			hop(u, t)
+		elseif u.nearest_d > 2.3 and A.steps_up(u, t) then step(u, u.nearest.pos.x, u.nearest.pos.y, v, dt, A.WALKS_IN[u.build.archetype] and 1.9 or 3, u.way_there)
 		elseif (u.nearest_d or 9) < (u.frail and A.KITE.far or (u.slot == "slot_secondary" or (u.crowd or 0) >= A.KITE.crowd) and A.KITE.near or 3.6) then            -- never standing still in a melee: backing off and circling
 			hop(u, t)
 			local bx, by = crowd_dir(u)
@@ -1013,7 +1026,7 @@ local function move(u, t, dt)
 			local hx, hy = hx0 - u.pos.x, hy0 - u.pos.y              -- back to one's place once far out
 			local h = max(0.1, sqrt(hx * hx + hy * hy))
 			local pull = px and max(0, min(1.2, (h - 1.5) / 4)) or max(0, min(1.2, (h - A.KITE.pull) / 6))
-			local give = stays and 0 or holds and 0.3 or 0.8
+			local give = stays and 0 or (holds or A.steps_up(u, t)) and 0.3 or 0.8
 			local vx, vy = bx * give + lx * 0.6 + hx / h * pull, by * give + ly * 0.6 + hy / h * pull
 			step(u, u.pos.x + vx * 5, u.pos.y + vy * 5, v * A.KITE.speed * (0.8 + 0.25 * u.sk.footwork), dt)
 		elseif tg and HEALTH_ALIVE[tg] and not u.frail and u.slot == "slot_primary" and u.nearest_d > 2.3 and (u.nearest_d < 9) and ((u.crowd or 0) < A.KITE.crowd or A.WALKS_IN[u.build.archetype]) and not u.in_cover then

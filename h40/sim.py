@@ -3,7 +3,7 @@ import time
 from . import runtime, missions, havoc, policy
 FILES = ('floor.lua', 'world.lua', 'player.lua', 'combat.lua', 'fast.lua', 'driver.lua', 'things.lua', 'slots.lua', 'enemies.lua', 'players.lua', 'policy.lua', 'agent.lua', 'areas.lua', 'uses.lua', 'mission.lua')
 CFG = dict(dt=.05, side_room_share=.5, event_spawners=[3, 6], event_spawner_dist=[8, 22], spawner_spacing=14, spawner_density=.6, monster_sections=6, aggro_range=22,
-           travel_speed=4.2, push_speed=3.6, opening_skill=0., opening_coord=0., hold_threat=12, work_threat=1e9, supply_found=.8, ammo_found=.45, station_charges=1.75, clutter=.65, clutter_floor=.2, floor=True, bypass=[.1, .2], press=dict(boss=.12, ranged=.25, sniper=.085, hazard=.13, grab=.4, blast=.2))
+           travel_speed=4.2, push_speed=3.6, opening_skill=0., opening_coord=0., hold_threat=12, work_threat=1e9, supply_found=.8, ammo_found=.45, station_charges=1.75, clutter=.65, clutter_floor=.2, floor=True, step_up=True, bypass=[.1, .2], press=dict(boss=.12, ranged=.25, sniper=.085, hazard=.13, grab=.4, blast=.2))
 def new(): return runtime.new(*FILES)
 def prepare(rt, builds):
     """adds the bench results (which attacks work best) to every build"""
