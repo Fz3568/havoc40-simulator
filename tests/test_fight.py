@@ -5,11 +5,13 @@ bad = 0
 def check(name, ok, detail=''):
     global bad; bad += not ok; print('%s  %s %s' % ('ok  ' if ok else 'FAIL', name, detail), flush=True)
 _rt = None
+def _open(L): far = [70] * len(L['sight_fwd']); return dict(L, sight_fwd=far, sight_back=far)     # whatever map the team really played: the view must not depend on its bends
 def arena(front=None):
-    """one community veteran and ogryn on an empty stretch of map; front: a build that takes the first place"""
+    """one community veteran and ogryn on an empty, straight stretch without bends; front: a build that takes the first place"""
     global _rt
     if _rt is None: _rt = sim.new()
-    j = calib.jobs(1, 3)[0]; team = sim.prepare(_rt, ([dict(b, skill=0.) for b in ([] if not front else front if isinstance(front, list) else [front])] + j['team'])[:4]); o = havoc.parse(j['order']); spec = dict(seed=5, cfg=dict(sim.CFG, press=None, bypass=None, clutter=0), level=missions.level(o['mission']), havoc_data=j['order'], mission=o['mission'], challenge=5, resistance=5, arenas=[], players=team, coordination=0)
+    j = calib.jobs(1, 3)[0]; team = sim.prepare(_rt, ([dict(b, skill=0.) for b in ([] if not front else front if isinstance(front, list) else [front])] + j['team'])[:4]); order = havoc.order('hm_cartel', 'renegade', ('chaos_rituals', 'poxwalker_spewers')); o = havoc.parse(order);      # an order of its own: armoured infected would turn the trash of these tests into something tougher
+    spec = dict(seed=5, cfg=dict(sim.CFG, press=None, bypass=None, clutter=0), level=_open(missions.level(o['mission'])), havoc_data=order, mission=o['mission'], challenge=5, resistance=5, arenas=[], players=team, coordination=0)
     g = _rt.globals(); g.W.new_mission(runtime.lua(_rt, spec)); g.M.setup(); return _rt, g
 STEP = '''function STEP(secs, think) local t0 = W.t W.dt = 0.05 while W.t - t0 < secs do W.breathe() W.t = math.floor((W.t + 0.05) * 20 + 0.5) / 20 W.side_system:pre_update(nil, 0.05, W.t) if think then for i = 1, #W.players do A.think(W.players[i], 0.05, W.t) end end for i = 1, #W.players do PL.frame(W.players[i], 0.05, W.t) end E.update(0.05, W.t) T.update(0.05, W.t) W.sweep() end end
 function FOE(breed, dx, dy) for i = 1, #W.players do local p = W.players[i] p.pos.x, p.pos.y = 60 + i * 0.01, i * 30 - 30 if i > 1 then p.gone = true end end return Managers.state.minion_spawn:spawn_minion(breed, Vector3(60 + dx, dy or 0, 0), Quaternion.identity(), 2, { optional_aggro_state = "aggroed", optional_target_unit = W.players[1] }) end'''
@@ -181,7 +183,7 @@ def t_crate_fight():
     from h40 import community, builds
     P = [p for m in community.havoc40(300) for p in m['players'] if builds.usable(p)]; find = lambda c, *t: next(p for p in P if p['class'] == c and set(t) <= set(p['build']['talents']) and 'staff' not in p['ranged'])
     team = [find('veteran', 'veteran_better_deployables'), find('ogryn', 'ogryn_grenade_frag'), find('cryptic', 'cryptic_flamethrower')]; rt, g = arena([builds.from_community(p) for p in team]); rt.execute(STEP)
-    r = rt.eval('''function() local function give_all(u) local c = u.ud:write_component("slot_secondary") c.current_ammunition_reserve = c.max_ammunition_reserve u.ability:set_ability_charges("grenade_ability", u.ability:max_ability_charges("grenade_ability")) end local v, o, s = W.players[1], W.players[2], W.players[3] W.players[4].gone = true M.setup() STEP(1) local E12 = {} for i = 1, 12 do E12[i] = Managers.state.minion_spawn:spawn_minion("renegade_berzerker", Vector3(W.anchor.x + 22, i - 6, 0), Quaternion.identity(), 2, { optional_aggro_state = "aggroed" }) end
+    r = rt.eval('''function() local function give_all(u) local c = u.ud:write_component("slot_secondary") c.current_ammunition_reserve = c.max_ammunition_reserve u.ability:set_ability_charges("grenade_ability", u.ability:max_ability_charges("grenade_ability")) end local v, o, s = W.players[1], W.players[2], W.players[3] W.players[4].gone = true M.setup() W.team_co.share = 1 STEP(1) local E12 = {} for i = 1, 12 do E12[i] = Managers.state.minion_spawn:spawn_minion("renegade_berzerker", Vector3(W.anchor.x + 22, i - 6, 0), Quaternion.identity(), 2, { optional_aggro_state = "aggroed" }) end
       for i = 1, 3 do local u = W.players[i] u.co.share = 1 u.pos.x, u.pos.y, u.close = W.anchor.x, 0, 0 local c = u.ud:write_component("slot_secondary") c.current_ammunition_reserve = 0 u.ability:set_ability_charges("grenade_ability", 0) end
       W.bag.ammo_cache_pocketable = 1 local n = 0 local function pass(secs) for i = 1, secs * 2 do W.t = W.t + 0.5 for k = 1, 3 do local u = W.players[k] u.pos.x, u.close, u.busy_until = W.anchor.x, 0, nil end M.crates(W.t) end end
       pass(20) local a, b, c = v.stat.crate, o.stat.crate, s.stat.crate for i = 1, 12 do W.kill(E12[i]) end W.sweep() W.hunch_until = nil pass(2) local still = s.stat.crate pass(14) local waited = s.stat.crate
@@ -399,6 +401,11 @@ def _on_floor(m):
       for i = 1, #W.players do local p = W.players[i] if not p.gone then p.health:set_unkillable(true) see(p.pos, "player") end end for i = 1, #W.enemies do local e = W.enemies[i] if HEALTH_ALIVE[e] then see(e.pos, e.breed.name) end end SEEN.x = x end""")
     r = sim.run(rt, j['team'], havoc.order(m, 'renegade', calib.orders()[0]), 5, maxt=130., probe=rt.globals().STAGE); s = rt.globals().SEEN; kills = sum(p['kills'] for p in r['players'])
     check(m + ': nobody stands in a wall', s.off == 0, '%d of %d, %s' % (s.off, s.n, s.who)); check(m + ': the group fights its way on', kills > 10 and s.x > 40, '%d kills, %.0f m in 130 s' % (kills, s.x))
+def t_friend():
+    """whoever had just given a team-mate the syringe still had him as a target and struck at him"""
+    rt, g = arena(); rt.execute(STEP); r = rt.eval("""function() local u, p = W.players[1], W.players[2] for i = 1, 2 do local e = FOE("chaos_newly_infected", 1.5 + i) e.health:set_unkillable(true) end p.gone = false p.pos.x, p.pos.y = 61, 1 P.wield(u, "slot_primary", W.t) STEP(1, true)
+      local before, row = p.stat.damage_taken, u.row ~= nil for i = 1, 30 do u.target = p STEP(0.05, true) end return row, p.stat.damage_taken - before, u.stat.swings or 0 end""")()
+    check('nobody strikes at the friend he has just helped', r[0] and r[1] == 0, str(r))
 def t_pairs():
     """both builds of a comparison play the same missions with the same team-mates"""
     b = calib.jobs(1, 1)[0]['team'][0]; J = compare.jobs([b, dict(b, name='other')], 6, seed=3); A, B = J[::2], J[1::2]

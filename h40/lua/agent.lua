@@ -613,7 +613,8 @@ local function press_attack(u, t)
 	end
 	local tg = u.target
 	if u.in_cover and u.slot == "slot_secondary" and not u.reloading then local _, clip = ammo_left(u) if clip < 0.6 then u.want_reload = true end if heat(u) > 0.4 then u.vent = true end end
-	if not row or not tg or not HEALTH_ALIVE[tg] or u.in_cover then if q.weapon_action and not u.blocking then q.weapon_action = nil end return end
+	-- only enemies have a size: a friend the syringe was for is nobody to strike
+	if not row or not tg or not tg.size or not HEALTH_ALIVE[tg] or u.in_cover then if q.weapon_action and not u.blocking then q.weapon_action = nil end return end
 	local melee = u.slot == "slot_primary"
 	if melee and E.dist(u, tg) > 3.3 + tg.size then return end
 	if q.weapon_action then
