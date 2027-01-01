@@ -99,7 +99,7 @@ HitScan.raycast = function (pw, position, direction, max_distance, ...)
 		if HEALTH_ALIVE[p] then
 			local dx, dy = p.pos.x - e.pos.x, p.pos.y - e.pos.y
 			local along = dx * direction.x + dy * direction.y
-			if along > 0 and along <= (max_distance or 100) and W.view(e.pos, p.pos) and not (along > 7 and (p.in_cover or e.hidden)) and not ((p.shield_t or 0) > W.t and (not p.shield_area or dist2(e.pos, p.shield_area.pos) > p.shield_area.r) and stopped(p, abs(dx * direction.y - dy * direction.x))) then
+			if along > 0 and along <= (max_distance or 100) and W.view(e.pos, p.pos) and not (along > 7 and (p.in_cover and not FL.on or e.hidden)) and not ((p.shield_t or 0) > W.t and (not p.shield_area or dist2(e.pos, p.shield_area.pos) > p.shield_area.r) and stopped(p, abs(dx * direction.y - dy * direction.x))) then
 				local side = abs(dx * direction.y - dy * direction.x)
 				local w = p.breed.name == "ogryn" and 0.55 or 0.34
 				if side <= w and abs(direction.z * along) <= 0.75 then n = n + 1 local h = { distance = along, position = p.pos, normal = V3(0, 0, 1), actor = D.actor(p, "torso") } h[1], h[2], h[3], h[4] = h.position, h.distance, h.normal, h.actor out[n] = h end
@@ -147,9 +147,9 @@ local function moves(breed)
 	table.sort(names)
 	for _, n in ipairs(names) do
 		local a = A[n]
-		local times, swept = a.attack_anim_damage_timings or a.attack_sweep_damage_timings, a.attack_type == "sweep"
+		local times = a.attack_anim_damage_timings or a.attack_sweep_damage_timings
 		if a.attack_anim_damage_timings and a.attack_sweep_damage_timings then      -- the kind of attack differs per animation
-			times, swept = {}, true
+			times = {}
 			for k, v in pairs(a.attack_anim_damage_timings) do times[k] = v end
 			for k, v in pairs(a.attack_sweep_damage_timings) do times[k] = v end
 		end
@@ -164,17 +164,17 @@ local function moves(breed)
 				local mv = { name = n, a = a, events = list, times = times, weight = a.utility_weight or 1, multi = #list and type(times[list[1]]) == "table" }
 				local reach = type(a.weapon_reach) == "table" and (a.weapon_reach.default or 3) or a.weapon_reach
 				if a.attack_type == "oobb" then reach = a.range or 3 end
-				if swept then                       -- a hand or blade swept through the air: treated as a frontal arc
+				if a.attack_sweep_damage_timings then       -- a hand or blade swept through the air: treated as a frontal arc
 					local c = {}
 					for k, v in pairs(a) do c[k] = v end
 					c.attack_type, c.weapon_reach, c.weapon_reach_cone, c.dodge_weapon_reach, c.dodge_reach_cone = nil, 2.4 + (reach or 1.5), 0.15, 1.2 + (a.dodge_weapon_reach or 1), 0.7
 					c.damage_profile = a.damage_profile or (a.attack_override_damage_data and select(2, next(a.attack_override_damage_data))[1].override_damage_profile)
-					mv.a, mv.sweep, reach = c, true, c.weapon_reach
+					mv.arc, reach = c, c.weapon_reach
 				end
 				mv.reach = reach or 3
 				if n:find("^power_sword") then mv.filter = "power_sword" elseif n:find("^powermaul") then mv.filter = "powermaul" end
 				local moving = n:find("moving_") or n:find("^running_") or n:find("far_moving") or n:find("leap")
-				if mv.a.damage_profile then m[moving and "move" or "stand"][#m[moving and "move" or "stand"] + 1] = mv end
+				if (mv.arc or a).damage_profile then m[moving and "move" or "stand"][#m[moving and "move" or "stand"] + 1] = mv end
 			end
 		end
 	end
@@ -278,25 +278,27 @@ local function walk(e, tx, ty, speed, dt, stop)
 	local dx, dy = tx - p.x, ty - p.y
 	local d = sqrt(dx * dx + dy * dy)
 	stop = stop or 0.05
-	if d <= stop and not (FL.on and stop < 3 and d > 1 and not FL.clear(p.x, p.y, tx, ty)) then e.speed_now = 0 return d end
-	local s = min(speed * dt * (e.slow or 1), max(0, d - stop))
+	if d <= stop and not (FL.on and stop < 3 and d > 1 and not FL.clear(p.x, p.y, tx, ty)) then return end
+	local limit = speed * dt * (e.slow or 1)
+	local s = min(limit, d - stop)
 	if FL.on then                                            -- round the corner, if it is to somebody or to a place next to him
 		local tg = e.target
 		if tg and tg.pos and (tx - tg.pos.x) ^ 2 + (ty - tg.pos.y) ^ 2 < 64 then
 			local wx, wy, round = FL.way(e, tx, ty, tg)
 			if round then
-				local ax, ay = wx - p.x, wy - p.y
-				local l = max(0.05, sqrt(ax * ax + ay * ay))
-				s = speed * dt * (e.slow or 1)
-				FL.put(p, p.x + ax / l * s, p.y + ay / l * s, 13.5)
-				e.speed_now = s / dt
-				return d
+				dx, dy = wx - p.x, wy - p.y
+				d = sqrt(dx * dx + dy * dy)
+				s = min(limit, d)
 			end
 		end
 	end
-	FL.put(p, p.x + dx / d * s, p.y + dy / d * s, 13.5)
-	e.speed_now = s / dt
-	return d - s
+	if s <= 0 then return end
+	dx, dy = dx / d * s, dy / d * s
+	if e.attack or e.state == "fuse" then                    -- resolve a lunge before testing its hit, outside crowd steering
+		SL.move(e, dx, dy, dt, "lunge")
+	else
+		e.walk_x, e.walk_y, e.stride = dx, dy, limit
+	end
 end
 local function face(e, t)
 	local dx, dy = t.pos.x - e.pos.x, t.pos.y - e.pos.y
@@ -305,15 +307,15 @@ end
 local function dist(a, b) local dx, dy = a.pos.x - b.pos.x, a.pos.y - b.pos.y return sqrt(dx * dx + dy * dy) end
 E.dist = dist
 -- walls, pillars and railings: beyond a few metres any enemy is out of sight part of the time (cfg.clutter), for both sides
-local function sees(e, p, d)
+local function sees(e, p, d, impact)
 	-- smoke: whoever stands in it is seen from 5 m only, and nobody sees through the thick of a cloud; what is at arm's length needs no eyes
 	if #T.smokes > 0 and d > 3 and not e.breed.ignore_smoke_fog_los then
 		local sharp = e.breed.ignore_detection_los_modifiers
 		if d > 5 and not sharp and (p.smoke_t or 0) > W.t or T.fogged(e, p, sharp) then return false end
 	end
-	if FL.on and d > 1.6 and not FL.sight(e.pos.x, e.pos.y, p.pos.x, p.pos.y) then return false end
+	if FL.on and (impact or d > 1.6) and not FL.sight(e.pos.x, e.pos.y, p.pos.x, p.pos.y) then return false end
 	if d <= 7 then return true end
-	if e.hidden or p.in_cover then return false end
+	if e.hidden or p.in_cover and not FL.on then return false end      -- on real floor cover is a place behind a wall, and sight ends there
 	-- off the main path means a side room: no view down the corridor from there until one is level with it
 	if not FL.on and abs(e.pos.y) > 6 and abs(e.pos.x - p.pos.x) > 9 and e.bb.perception.aggro_state ~= "aggroed" then return false end
 	return W.view(e.pos, p.pos)
@@ -371,7 +373,10 @@ local function check_stagger(e, t)
 		e.staggered_until = t + st.duration
 		local dir = st.direction:unbox()
 		local l = min(3, st.length or 1) * (e.breed.tags.ogryn and 0.5 or 0.9) * (e.breed.tags.monster and 0 or 1)
-		if Vector3.length_squared(dir) > 0 then FL.put(e.pos, e.pos.x + dir.x * l, e.pos.y + dir.y * l, 13.5) end
+		if Vector3.length_squared(dir) > 0 then
+			e.motion = "stagger"
+			FL.put(e.pos, e.pos.x + dir.x * l, e.pos.y + dir.y * l, 13.5)
+		end
 		E.interrupt(e, "stagger")
 		if e.shield then e.shield:set_blocking(false) end
 	elseif e.staggered_until and t >= e.staggered_until then
@@ -408,19 +413,22 @@ local function pick_move(list, d, e)
 	for i = 1, #list do local m = list[i] if d <= m.reach + (m.a.moving_attack and 0.8 or 0) and (not m.filter or m.filter == e.melee_set) then r = r - m.weight if r <= 0 then return m end end end
 end
 function E.start_attack(e, m, target, t)
-	local a = m.a
+	local ev = m.events[random(#m.events)]
+	local kind = m.a.attack_type                              -- one action can have both sweeps and ordinary blows
+	local sweep = (type(kind) == "table" and kind[ev] or kind) == "sweep"
+	local a = sweep and m.arc or m.a
 	if a.weapon_reach == nil then a.weapon_reach = m.reach end
 	if type(a.weapon_reach) == "table" and not a.weapon_reach.default then local most = 0 for _, v in pairs(a.weapon_reach) do if type(v) == "number" then most = max(most, v) end end a.weapon_reach.default = most end
-	local ev = m.events[random(#m.events)]
 	local speed = e.buffs:stat_buffs().melee_attack_speed or 1
-	local times, prof, dtype = m.times[ev], nil, nil
+	local times = m.times[ev]
 	local list = {}
 	if type(times) == "number" then list[1] = times
-	else for i, x in ipairs(times) do list[i] = type(x) == "table" and (x[1] + (x[2] or x[1])) / 2 or x end if m.sweep and #times == 2 and type(times[1]) == "number" then list = { (times[1] + times[2]) / 2 } end end
+	else for i, x in ipairs(times) do list[i] = type(x) == "table" and (x[1] + (x[2] or x[1])) / 2 or x end if sweep and #times == 2 and type(times[1]) == "number" then list = { (times[1] + times[2]) / 2 } end end
 	for i = 1, #list do list[i] = t + list[i] end                 -- the game speeds up only the recovery
 	local dur = a.attack_anim_durations[ev]
 	local sp = { perception_component = e.bb.perception, multiple_attacks = #list > 1 }
-	e.attack = { m = m, a = a, ev = ev, times = list, i = 1, ends = max(t + dur / speed, list[#list] + 0.27), sp = sp, target = target, override = a.attack_override_damage_data and a.attack_override_damage_data[ev], started = t }
+	if not sweep and not a.ignore_dodge then sp.dodge_window = list[1] - (a.dodge_window or 0.5) end
+	e.attack = { m = m, a = a, ev = ev, sweep = sweep, times = list, i = 1, ends = max(t + dur / speed, list[#list] + 0.27), sp = sp, target = target, override = a.attack_override_damage_data and a.attack_override_damage_data[ev], started = t }
 	e.state = "attack"
 	face(e, target)
 	SL.did(e, m.name, t)
@@ -428,8 +436,19 @@ function E.start_attack(e, m, target, t)
 	if a.attack_intensities then AttackIntensity.add_intensity(target, a.attack_intensities) end
 	AttackIntensity.set_attacked(target)
 	if target.incoming then target.incoming[#target.incoming + 1] = { e = e, at = list[1], attack = e.attack, seen = t } end
-	if m.sweep then                                              -- a wide swing is everybody's business who stands next to it
-		for i = 1, #W.players do local p = W.players[i] if p ~= target and p.incoming and HEALTH_ALIVE[p] and not p.gone and dist(e, p) < (m.reach or 3) + 0.8 then p.incoming[#p.incoming + 1] = { e = e, at = list[1], attack = e.attack, seen = t } end end
+	-- a wide swing, an overhead or a stomp strikes everybody in its way, not only the one it is meant for: whoever stands near enough in front sees it too
+	local type_ = type(kind) == "table" and kind[ev] or kind
+	if sweep or type_ == "oobb" or type_ == "broadphase" then
+		local fx, fy = target.pos.x - e.pos.x, target.pos.y - e.pos.y
+		local l = max(0.1, sqrt(fx * fx + fy * fy))
+		for i = 1, #W.players do
+			local p = W.players[i]
+			if p ~= target and p.incoming and HEALTH_ALIVE[p] and not p.gone then
+				local d = dist(e, p)
+				local ahead = ((p.pos.x - e.pos.x) * fx + (p.pos.y - e.pos.y) * fy) / (l * max(0.1, d))
+				if d < (m.reach or 3) + 1 and (type_ == "broadphase" or d < 1.5 or ahead > 0.4) then p.incoming[#p.incoming + 1] = { e = e, at = list[1], attack = e.attack, seen = t, beside = target } end
+			end
+		end
 	end
 	count("swing " .. e.breed.name)
 end
@@ -442,30 +461,45 @@ local function run_attack(e, t, dt)
 	local sp = k.sp
 	if at then
 		if not k.locked and t >= at - 0.35 then k.locked = true AttackIntensity.set_attacked_melee(tg) end
-		if not k.a.ignore_dodge and t >= at - (k.a.dodge_window or 0.5) then
-			if not sp.target_dodged_during_attack and Dodge.is_dodging(tg, "melee") then sp.target_dodged_during_attack = true end
-		end
-		if not sp.target_dodged_during_attack then
-			face(e, tg)
-			if k.a.moving_attack then local d = dist(e, tg) if d > 1.6 then walk(e, tg.pos.x, tg.pos.y, k.a.move_speed or 4, dt, 1.5) end end
-		end
-		if t >= at - 1e-6 then
+		if k.a.moving_attack and dist(e, tg) > 1.6 then walk(e, tg.pos.x, tg.pos.y, k.a.move_speed or 4, dt, 1.5) end
+		if t > at then
 			local d = dist(e, tg)
-			e.bb.perception.target_distance, e.bb.perception.has_line_of_sight = d, true
+			local pc = e.bb.perception
+			pc.target_distance, pc.has_line_of_sight = d, sees(e, tg, d, true)
 			local o = k.override and k.override[k.i]
 			E.attacker = e
-			if k.m.sweep then                                  -- a sweep can catch everyone in front
-				for i = 1, #W.players do local p = W.players[i] if HEALTH_ALIVE[p] and not p.gone and (p == tg or dist(e, p) < k.m.reach) then MinionAttack.melee(e, e.breed, p == tg and sp or { perception_component = sp.perception_component }, e.bb, p, k.a, "physics", o and o.override_damage_profile, o and o.override_damage_type, k.ev) end end
+			if k.sweep then                                    -- each neighbour has its own view through the approximated arc
+				local sight = pc.has_line_of_sight
+				for i = 1, #W.players do
+					local p = W.players[i]
+					if HEALTH_ALIVE[p] and not p.gone and (p == tg or dist(e, p) < k.m.reach) then
+						local pd = dist(e, p)
+						pc.target_distance, pc.has_line_of_sight = pd, sees(e, p, pd, true)
+						MinionAttack.melee(e, e.breed, p == tg and sp or { perception_component = pc }, e.bb, p, k.a, "physics", o and o.override_damage_profile, o and o.override_damage_type, k.ev)
+					end
+				end
+				pc.target_distance, pc.has_line_of_sight = d, sight
 			else MinionAttack.melee(e, e.breed, sp, e.bb, tg, k.a, "physics", o and o.override_damage_profile, o and o.override_damage_type, k.ev) end
 			E.attacker = nil
 			if tg.stat then
 				local hit = tg.last_hit_t == t and tg.last_hit_by == e or (tg.tough_hit_t == t)
 				count((hit and "landed " or "avoided ") .. (k.answered and "answered " or "unanswered ") .. (k.kind or "unseen"))
 			end
-			sp.target_dodged_during_attack, sp.successful_dodge = nil, nil
+			sp.target_dodged_during_attack = false
 			k.i = k.i + 1
 			if k.times[k.i] and tg.incoming then tg.incoming[#tg.incoming + 1] = { e = e, at = k.times[k.i], attack = k, seen = k.started, again = true } end
 			if e.bb.blocked and e.bb.blocked.is_blocked then e.bb.blocked.is_blocked = false if not k.a.ignore_blocked then e.staggered_until = t + 1 return E.end_attack(e) end end
+		elseif not sp.target_dodged_during_attack then
+			if not k.a.dont_rotate_towards_target then face(e, tg) end
+			-- BtMeleeAttackAction opens one window per action. Already dodging on entry
+			-- closes it. MinionAttack still tests a live dodge on the impact tick.
+			if sp.dodge_window and t >= sp.dodge_window then
+				if Dodge.is_dodging(tg, "melee") then
+					if sp.entered_dodge_window then sp.target_dodged_during_attack = true
+					else sp.dodge_window = nil end
+				end
+				sp.entered_dodge_window = true
+			end
 		end
 	elseif t >= k.ends then E.end_attack(e) end
 end
@@ -565,6 +599,7 @@ function S.netgunner(e, t, dt, d, los)
 	else walk(e, e.pos.x + (e.pos.x >= e.target.pos.x and 10 or -10), e.pos.y, e.speed, dt, 0) end
 end
 local function beside(e, tg, d)                              -- right next to whoever is held, but not inside a wall
+	e.motion = "hold"
 	if FL.on then e.pos.x, e.pos.y = FL.near(tg.pos.x + d, tg.pos.y) else e.pos.x, e.pos.y = tg.pos.x + d, tg.pos.y end
 end
 -- hound: leaps from its real leap distance; dodging the arrival leaves it on cooldown; it holds its victim until killed or pushed off
@@ -611,8 +646,7 @@ function S.mutant(e, t, dt, d, los)
 			e.v = min(a.charge_speed_max, a.charge_speed_min + (a.charge_speed_max - a.charge_speed_min) * s / a.charge_max_speed_at)
 			if not e.locked then e.dx, e.dy = (tg.pos.x - e.pos.x) / max(d, .1), (tg.pos.y - e.pos.y) / max(d, .1) end
 			if d < (a.close_distance or 5) and Dodge.is_dodging(tg, "incapacitating_grab") then e.locked = true end      -- seen dodging up close: it can no longer turn
-			FL.put(e.pos, e.pos.x + e.dx * e.v * dt, e.pos.y + e.dy * e.v * dt, 13.5)
-			e.speed_now = e.v
+			SL.move(e, e.dx * e.v * dt, e.dy * e.v * dt, dt, "charge")
 			local nd = dist(e, tg)
 			if tg.incoming then
 				if not e.warned and nd < e.v * 1.3 then e.warned = true e.warn = { e = e, seen = t - 0.6, grab = true } tg.incoming[#tg.incoming + 1] = e.warn end
@@ -703,7 +737,7 @@ local function spray(e, t, a, buff, range, half, liquid, every)
 		if HEALTH_ALIVE[p] and not p.gone then
 			local dx, dy = p.pos.x - e.pos.x, p.pos.y - e.pos.y
 			local d = sqrt(dx * dx + dy * dy)
-			if d < range and W.view(e.pos, p.pos) and not (p.in_cover and d > 4) and not field_edge(e, p) then
+			if d < range and W.view(e.pos, p.pos) and not (p.in_cover and not FL.on and d > 4) and not field_edge(e, p) then
 				local ang = abs(atan2(e.ax * dy - e.ay * dx, e.ax * dx + e.ay * dy))
 				if ang * max(d, 1) < half and not Dodge.is_dodging(p, "ranged") and p.buffs:is_valid_target(buff) then p.buffs:add_internally_controlled_buff(buff, t, "owner_unit", e) count("sprayed") end
 			end
@@ -819,7 +853,7 @@ function S.plague_ogryn(e, t, dt, d, los)
 			e.v = min(a.charge_speed_max, a.charge_speed_min + (a.charge_speed_max - a.charge_speed_min) * (s - 1.9) / a.charge_max_speed_at)
 			if not e.locked then e.dx, e.dy = (e.target.pos.x - e.pos.x) / max(d, .1), (e.target.pos.y - e.pos.y) / max(d, .1) end
 			if d < 4 and Dodge.is_dodging(e.target, "melee") then e.locked = true end
-			FL.put(e.pos, e.pos.x + e.dx * e.v * dt, e.pos.y + e.dy * e.v * dt, 13.5)
+			SL.move(e, e.dx * e.v * dt, e.dy * e.v * dt, dt, "charge")
 			for i = 1, #W.players do local p = W.players[i] if HEALTH_ALIVE[p] and not p.gone and not e.charge_hit[p] and dist(e, p) < (Dodge.is_dodging(p, "melee") and 1.2 or a.collision_radius) then e.charge_hit[p] = true strike(e, p, a.damage_profile, a.power_level, a.damage_type) PL.knock(p, 0.9) end end
 			if not e.warned and d < e.v and e.target.incoming then e.warned = true e.target.incoming[#e.target.incoming + 1] = { e = e, at = t + max(0, d - 2) / e.v, seen = t - 1 } end
 			if (e.target.pos.x - e.pos.x) * e.dx + (e.target.pos.y - e.pos.y) * e.dy < -1 or s > 7 then e.state, e.ready_at = "miss", t + 1.5 end
@@ -1021,10 +1055,10 @@ function E.update(dt, t)
 	local list = W.enemies
 	for i = 1, #W.players do local p = W.players[i] if not p.gone then stand(p, t) end end
 	SL.update(dt, t)
-	if tick % 2 == 0 then SL.apart(dt * 2) end
 	for i = 1, #list do
 		local e = list[i]
 		if HEALTH_ALIVE[e] then
+			e.motion, e.avoid_x, e.avoid_y = nil, 0, 0
 			local slow_tick = (tick + e.id) % 2 == 0
 			local pc = e.bb.perception
 			if slow_tick then
@@ -1082,6 +1116,7 @@ function E.update(dt, t)
 			end
 		end
 	end
+	SL.apart(dt)
 end
 local old_remove = W.on_remove
 function W.on_remove(e)

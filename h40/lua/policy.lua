@@ -3,7 +3,7 @@
 local V3 = Vector3
 B = {}
 local B = B
-local min, max, abs, floor, random = math.min, math.max, math.abs, math.floor, math.random
+local min, max, abs, floor, random, huge = math.min, math.max, math.abs, math.floor, math.random, math.huge
 local WT = require("scripts/settings/equipment/weapon_templates/weapon_templates")
 -- dummy set-ups: breed, number, distance to the first, spacing
 B.near = {
@@ -87,6 +87,53 @@ local AIMS = { zoom = true, brace = true, brace_pressed = true, brace_held = tru
 function B.powered(u, tok)
 	if tok == "special_action" then return u.slot == "slot_primary" and u.ud:read_component("slot_primary").special_active and true or false end
 	return AIMS[tok] and u.slot == "slot_secondary" and u.ud:read_component("alternate_fire").is_active and true or false
+end
+-- What the hands are at when the next button of a sequence is due. "on": the weapon is doing just that already and would ignore the button; "lost": what it
+-- belongs to has been broken off, by a dodge or a blow; otherwise, where a held button is in the way, the input that lets go of it
+local buttons = {}
+local function button_map(name, tpl)                           -- which buttons start something with free hands, and which lead to each action
+	local m = { starts = {}, leads = {}, aims = {} }
+	local function leads(action, input) if action then m.leads[action] = m.leads[action] or {} m.leads[action][input] = true end end
+	for n, x in pairs(tpl.actions) do
+		if x.start_input then m.starts[x.start_input] = true leads(n, x.start_input) if x.kind == "aim" then m.aims[x.start_input] = true end end
+		for input, to in pairs(x.allowed_chain_actions or {}) do
+			if to.action_name then leads(to.action_name, input) else for _, y in ipairs(to) do leads(y.action_name, input) end end
+		end
+	end
+	buttons[name] = m
+	return m
+end
+function B.hands(u, tok)
+	local name = u.slot == "slot_primary" and u.build.melee.template or u.slot == "slot_secondary" and u.build.ranged.template
+	local tpl = name and WT[name]
+	if not tpl or tok:sub(1, 1) == "~" then return nil end
+	local m = buttons[name] or button_map(name, tpl)
+	local cur = u.ud:read_component("weapon_action").current_action_name
+	local a = tpl.actions[cur]
+	if a and a.allowed_chain_actions and a.allowed_chain_actions[tok] then return nil end
+	if a and m.leads[cur] and m.leads[cur][tok] or m.aims[tok] and u.slot == "slot_secondary" and u.ud:read_component("alternate_fire").is_active then return "on" end
+	if a and a.total_time == huge and a.stop_input then return a.stop_input end
+	return not m.starts[tok] and "lost" or nil
+end
+function B.trigger(u)                                         -- the input that stops a gun, flame or stream which runs as long as its button is held; a charge is no such thing
+	if u.slot ~= "slot_secondary" then return nil end
+	local a = WT[u.build.ranged.template].actions[u.ud:read_component("weapon_action").current_action_name]
+	local k = a and a.stop_input and a.kind or ""
+	return (k:find("shoot") or k == "flamer_gas" or k == "chain_lightning") and (a.minimum_hold_time or 0) <= W.t - (u.ud:read_component("weapon_action").start_t or 0) and a.stop_input or nil
+end
+function B.hands_off(u)                                       -- lets go of everything that keeps one from running: trigger, sights, what was pressed last. Loading goes on
+	local q = u.input.q
+	u.seq_i, u.pre_i, u.macro, u.asked = 1, 1, nil, nil
+	if u.reloading then return end
+	local off = B.trigger(u)
+	if not off and (u.slot == "slot_primary" or u.slot == "slot_secondary") then      -- a charge or a wind-up held back slows one down more than anything
+		local x = WT[u.slot == "slot_primary" and u.build.melee.template or u.build.ranged.template].actions[u.ud:read_component("weapon_action").current_action_name]
+		if x and x.total_time == huge and x.stop_input then off = x.stop_input end
+	end
+	if not off and u.slot == "slot_secondary" and u.ud:read_component("alternate_fire").is_active then
+		for _, a in pairs(WT[u.build.ranged.template].actions) do if a.kind == "unaim" and a.start_input then off = a.start_input break end end
+	end
+	if off then if q.weapon_action ~= off then u.input:press("weapon_action", off, off) end else q.weapon_action = nil end
 end
 function B.try(u, slot, prefix, loop, spec, secs)
 	clear_field()

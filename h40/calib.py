@@ -9,10 +9,18 @@ def orders():
     return [('armored_infected', 'rotten_armor')] * 71 + [('armored_infected', 'poxwalker_spewers')] * 38 + [('poxwalker_spewers', 'rotten_armor')] * 28 + [('chaos_rituals', 'poxwalker_spewers')] * 25 + [('armored_infected', 'chaos_rituals')] * 23 + [('chaos_rituals', 'rotten_armor')] * 15
 def teams():
     return [m for m in community.havoc40(300) if len(m['players']) == 4 and all(builds.usable(p) for p in m['players'])]
+CLASSES = ('veteran', 'zealot', 'ogryn', 'psyker')       # who plays for now: the four classes of the base game, one of each. None: the uploaded teams as they were
+def lineup():
+    """the teams to play: with CLASSES one of each, every one with a build that somebody really played at rank 40"""
+    T = teams()
+    if not CLASSES: return T
+    r = random.Random(40); P = {c: [(m, p) for m in T for p in m['players'] if p['class'] == c] for c in CLASSES}
+    for L in P.values(): r.shuffle(L)
+    return [dict(P[CLASSES[0]][i % len(P[CLASSES[0]])][0], n=-1 - i, result=None, players=[P[c][i % len(P[c])][1] for c in CLASSES]) for i in range(max(map(len, P.values())))]
 def jobs(n, seed=1, skill=None, coordination=0., only=None, maps=None, **kw):
     """skill: one value for everybody, or {'mean': m, 'sd': s} to draw each player's; only: a class every team must have; maps: play these, each
     equally often, whatever map a team really had. Otherwise a team plays its own map if its floor has been read, or any that has"""
-    r = random.Random(seed); ms = [m for m in teams() if not only or any(p['class'] == only for p in m['players'])]; O = orders(); out = []
+    r = random.Random(seed); ms = [m for m in (lineup() if not only or only in (CLASSES or ()) else teams()) if not only or any(p['class'] == only for p in m['players'])]; O = orders(); out = []
     for i in range(n):
         m = r.choice(ms); mis = maps[i % len(maps)] if maps else m['mission'] if m['mission'] in missions.played() else r.choice(missions.played())
         team = [builds.from_community(p) for p in m['players']]

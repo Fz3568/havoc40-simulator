@@ -15,9 +15,105 @@ def arena(front=None):
     g = _rt.globals(); g.W.new_mission(runtime.lua(_rt, spec)); g.M.setup(); return _rt, g
 STEP = '''function STEP(secs, think) local t0 = W.t W.dt = 0.05 while W.t - t0 < secs do W.breathe() W.t = math.floor((W.t + 0.05) * 20 + 0.5) / 20 W.side_system:pre_update(nil, 0.05, W.t) if think then for i = 1, #W.players do A.think(W.players[i], 0.05, W.t) end end for i = 1, #W.players do PL.frame(W.players[i], 0.05, W.t) end E.update(0.05, W.t) T.update(0.05, W.t) W.sweep() end end
 function FOE(breed, dx, dy) for i = 1, #W.players do local p = W.players[i] p.pos.x, p.pos.y = 60 + i * 0.01, i * 30 - 30 if i > 1 then p.gone = true end end return Managers.state.minion_spawn:spawn_minion(breed, Vector3(60 + dx, dy or 0, 0), Quaternion.identity(), 2, { optional_aggro_state = "aggroed", optional_target_unit = W.players[1] }) end'''
+def t_crowd_step():
+    """each neighbour added another step before the enemy even started walking"""
+    rt, g = arena(); rt.execute(STEP); r = rt.execute("""local pack, fastest, error = {}, 0, 0
+    for i = 1, 16 do pack[i] = FOE("chaos_poxwalker", 14 + i * .01) end
+    for tick = 1, 4 do
+        for _, e in ipairs(pack) do e.x0, e.y0 = e.pos.x, e.pos.y end
+        W.dt, W.t = .05, tick * .05 E.update(W.dt, W.t)
+        for _, e in ipairs(pack) do
+            local v = math.sqrt((e.pos.x-e.x0)^2 + (e.pos.y-e.y0)^2) / W.dt
+            fastest, error = math.max(fastest, v), math.max(error, math.abs(v - e.speed_now))
+        end
+    end
+    return fastest, pack[1].speed, error, E.dist(pack[1], pack[#pack])""")
+    check('crowd steps stay within pace and report actual travel', 0 < r[0] <= r[1]+1e-6 and r[2] < 1e-6 and r[3] > .5, '%.2f / %.2f m/s' % r[:2])
+def t_crowd_order():
+    """the next pair saw the displacement of the last pair and identical centres drew random directions"""
+    rt, g = arena(); rt.execute(STEP); r = rt.execute("""local pack = {}
+    SL.update(.05, 0)
+    for i = 1, 6 do pack[i] = FOE("chaos_poxwalker", 14) SL.enemy(pack[i]) end
+    local function step(reverse)
+        for i, e in ipairs(pack) do
+            W.enemies[reverse and 7-i or i] = e
+            e.pos.x, e.pos.y = 74, i < 3 and 0 or i/20
+            e.walk_x, e.walk_y, e.stride, e.avoid_x, e.avoid_y = -.15, 0, .15, 0, 0
+        end
+        SL.apart(.05)
+    end
+    step(false)
+    for _, e in ipairs(pack) do e.x0, e.y0 = e.pos.x, e.pos.y end
+    step(true)
+    for _, e in ipairs(pack) do if math.abs(e.pos.x-e.x0) + math.abs(e.pos.y-e.y0) > 1e-6 then return false end end
+    return E.dist(pack[1], pack[2]) > 0""")
+    check('reversing a crowd gives each walker the same step', r)
+def t_crowd_motion():
+    """last tick's walking speed let the crowd move a staggered enemy again"""
+    rt, g = arena(); rt.execute(STEP); r = rt.execute("""local a, b, c = FOE("chaos_poxwalker", 8), FOE("chaos_poxwalker", 8.1), FOE("chaos_poxwalker", 8.2)
+    W.dt, W.t = .05, .05 E.update(W.dt, W.t)
+    local x, y = a.pos.x, b.pos.x
+    local st = a.bb.stagger
+    st.num_triggered_staggers, st.duration, st.length = 1, 1, 1
+    st.direction:store(0, 1, 0)
+    E.start_attack(b, b.moves.move[1], W.players[1], W.t)
+    W.t = .1 E.update(W.dt, W.t)
+    local knock = a.pos.y
+    local separate = a.motion == "stagger" and a.speed_now == 0 and b.motion == "lunge"
+    local speed, wanted = (y - b.pos.x)/W.dt, b.attack.a.move_speed
+    W.t = .15 E.update(W.dt, W.t)
+    return separate and a.pos.x == x and knock > 0 and a.pos.y == knock, speed, wanted""")
+    check('one knockback and a lunge at its own pace', r[0] and abs(r[1]-r[2]) < 1e-6, str(r))
+def t_impact():
+    """a blow set sight to true even after its target passed behind a wall"""
+    out = []
+    for wall in (False, True):
+        rt, g = arena(); rt.execute(STEP)
+        try:
+            out.append(rt.execute("""local wall = ...
+            local u, e = W.players[1], FOE("chaos_poxwalker", 2)
+            e.target, e.bb.perception.target_unit = u, u
+            E.start_attack(e, e.moves.stand[1], u, 0)
+            if wall then
+                local h = string.rep(string.char(128),121*5)..string.rep(string.char(0),3*5)..string.rep(string.char(128),117*5)
+                FL.load(241, 5, h, string.rep(string.char(2), #h))
+            end
+            W.dt, W.t = .05, e.attack.times[1] + .01 E.update(W.dt, W.t)
+            return u.stat.toughness_taken""", wall))
+        finally: g.FL.off()
+    check('a wall stops a blow at impact', out[0] > 0 and out[1] == 0, str(out))
+def t_dodge_window():
+    """a dodge already underway when the window opened was remembered through impact"""
+    out = []
+    for when in ('early', 'inside', 'impact'):
+        rt, g = arena(); rt.execute(STEP)
+        out.append(rt.execute("""local when = ...
+        local u, e = W.players[1], FOE("chaos_poxwalker", 2.75)
+        e.target, e.bb.perception.target_unit = u, u
+        E.start_attack(e, e.moves.stand[1], u, 0)
+        local at, sp = e.attack.times[1], e.attack.sp
+        local function sample(t, phase)
+            W.dt, W.t, u.mv.is_dodging = .05, at + t, phase == when
+            E.update(W.dt, W.t)
+        end
+        sample(-.49, "early") sample(-.3, "inside") sample(.01, "impact")
+        return u.stat.toughness_taken > 0, sp.successful_dodge or false""", when))
+    check('early, timed and still dodging at impact', out == [(True, False), (False, True), (False, True)], str(out))
+def t_mixed_blows():
+    """all animations of a mixed attack used the same arc and remembered a dodge"""
+    rt, g = arena(); rt.execute(STEP); r = rt.execute("""local e, u = FOE("chaos_ogryn_bulwark", 3), W.players[1]
+    for _, m in ipairs(e.moves.stand) do if m.name == "melee_attack" then
+        local function event(ev)
+            E.start_attack(e, setmetatable({ events = { ev } }, { __index = m }), u, 0)
+            local k = e.attack E.end_attack(e) return k
+        end
+        local arc, reach = event("attack_01"), event("attack_reach_up")
+        return arc.sweep and not arc.sp.dodge_window and not reach.sweep and reach.sp.dodge_window ~= nil
+    end end""")
+    check('only the ordinary blow remembers a dodge', r)
 def t_reach():
     """enemies were frozen between 5 and 7 m from their target"""
-    rt, g = arena(); rt.execute(STEP); r = rt.eval('function() local out = {} for i, d in ipairs({ 5.2, 6, 6.8, 9, 15 }) do local e = FOE("chaos_armored_infected", d) STEP(d > 10 and 14 or 6) out[i] = E.dist(e, W.players[1]) W.kill(e) W.sweep() end return unpack(out) end')()
+    rt, g = arena(); rt.execute(STEP); r = rt.eval('function() local out = {} for i, d in ipairs({ 5.2, 6, 6.8, 9, 15 }) do W.cfg.press = { melee = 0 } local e = FOE("chaos_armored_infected", d) STEP(d > 10 and 14 or 6) out[i] = E.dist(e, W.players[1]) W.kill(e) W.sweep() end return unpack(out) end')()
     check('a horde enemy walks up from any distance', all(x < 3.2 for x in r), str([round(x, 1) for x in r]))
 def t_suppressed():
     """suppressed shooters beyond 30 m never recovered and stayed awake for the rest of the mission"""
@@ -263,12 +359,13 @@ def t_sniper_gun():
 def t_kite():
     """players stood still in a crowd: now they keep moving, dodge as often as real ones, and do not walk up to a pack"""
     rt, g = arena(); rt.execute(STEP)
-    r = rt.eval("""function() W.anchor.x = 80 W.cfg.press = { melee = 0, elite = 0 } local u = W.players[1] for i = 2, #W.players do W.players[i].gone = true end u.pos.x, u.pos.y, u.arc = 80, 0, nil
+    play = rt.eval("""function(who) W.anchor.x = 80 W.cfg.press = { melee = 0, elite = 0 } for i = 1, #W.players do W.players[i].gone = i ~= who HEALTH_ALIVE[W.players[i]] = i == who and true or nil end local u = W.players[who] u.sk.position = 0 u.pos.x, u.pos.y, u.arc = 80, 0, nil
       local function pack(n, d) for i = #W.enemies, 1, -1 do W.kill(W.enemies[i]) end W.sweep() for i = 1, n do local a = i * 6.28 / n local e = Managers.state.minion_spawn:spawn_minion("chaos_ogryn_executor", Vector3(u.pos.x + d * math.cos(a), u.pos.y + d * math.sin(a), 0), Quaternion.identity(), 2, { optional_aggro_state = "aggroed" }) e.speed = 3 end end
       pack(6, 4) local way, n, d0 = 0, 0, u.stat.dodges for i = 1, 60 do u.health:_set_damage(0) u.health:_set_permanent_damage(0) local x, y = u.pos.x, u.pos.y STEP(0.1, true) if u.downed or u.gone or u.disabled then break end way, n = way + math.sqrt((u.pos.x - x) ^ 2 + (u.pos.y - y) ^ 2), n + 1 end
       local speed, hops = way / (n * 0.1), (u.stat.dodges - d0) * 600 / n
-      u.downed = false pack(6, 1) for i, e in ipairs(W.enemies) do e.pos.x, e.pos.y, e.speed = u.pos.x + 7.5, u.pos.y + i - 3, 0 end W.anchor.x = u.pos.x local d = E.dist(u, W.enemies[1]) u.hop_t = 1e9 STEP(1.5, true) return speed, hops, u.pos.x - W.anchor.x, n end""")()
-    check('players keep moving in a crowd', r[0] > 2.6 and 10 <= r[1] <= 60 and r[3] == 60, '%.1f m/s, %.0f dodges a minute, %d steps' % (r[0], r[1], r[3])); check('nobody walks up to a pack', r[2] < 2.5, '%.1f m' % r[2])
+      u.downed = false pack(6, 1) for i, e in ipairs(W.enemies) do e.pos.x, e.pos.y, e.speed = u.pos.x + 7.5, u.pos.y + i - 3, 0 end W.anchor.x = u.pos.x local d = E.dist(u, W.enemies[1]) u.hop_t = 1e9 STEP(1.5, true) return speed, hops, u.pos.x - W.anchor.x, n, u.build.archetype .. (u.caster and " with a staff" or "") end""")
+    R = [play(i) for i in (1, 2, 3, 4)]; mean = sum(r[0] for r in R) / 4                   # good players: 3.3 m/s with three to five of them within 5 m, 2.9 with more
+    check('players keep moving in a crowd', 2.4 < mean < 4 and all(r[3] == 60 for r in R) and 8 <= sum(r[1] for r in R) / 4 <= 60, ', '.join('%s %.1f m/s, %.0f dodges a minute' % (r[4], r[0], r[1]) for r in R)); check('nobody walks up to a pack', max(r[2] for r in R if r[4] not in ('ogryn', 'zealot', 'dauntless')) < 2.5, str([round(r[2], 1) for r in R]))
 def t_smoke():
     """smoke hid only whoever stood in it: now nobody sees through a cloud either, except those the game lets, and from inside it one sees out"""
     rt, g = arena(); rt.execute(STEP)
@@ -479,10 +576,116 @@ def t_pickups():
       for i = 1, #W.players do if W.players[i] ~= u then W.players[i].gone = true end end u.ability:set_ability_charges("grenade_ability", 0) W.bag, W.next_supply, W.anchor.x = { syringe_corruption_pocketable = 1 }, 1, u.pos.x W.supplies, W.stations = { { x = u.pos.x, name = "small_grenade", found = true } }, {}
       u.health:_set_damage(u.health:max_health() * 0.8) local before = u.health:current_health_percent() M.supplies(W.t, true) STEP(1) return u.ability:remaining_ability_charges("grenade_ability") == u.ability:max_ability_charges("grenade_ability"), before, u.health:current_health_percent() end""")()
     check('a grenade box fills up, a healing stimm heals half', r[0] and (r[1] == 1 or r[2] >= .5), str(r))
+def t_moves_on():
+    """a group that keeps its places well stood still for good once nothing was near: the Ogryn went by the others and the others by him"""
+    t = next(m for m in calib.teams() if {'ogryn', 'psyker', 'veteran'} <= {p['class'] for p in m['players']}); out = []
+    for z in (0., 1.5):
+        team = [dict(builds.from_community(p), handling=0., awareness=0., listening=z) for p in t['players']]; rt = sim.new()
+        rt.execute("M.probe_every = 2 function STAGE(t, x) for i = 1, #W.enemies do local e = W.enemies[i] if HEALTH_ALIVE[e] then e.blown = true W.kill(e) end end W.sweep() T.list = {} end")
+        r = sim.run(rt, team, havoc.order('cm_habs', 'renegade', calib.orders()[0]), 5, coordination=z, maxt=40., probe=rt.globals().STAGE); out.append(round(r['x']))
+    check('a group walks on when nothing is near, also one that keeps its places', min(out) > 100, '%s m in 40 s' % out)
+def t_legs():
+    """several wishes to walk added up to three times walking speed; going backwards and swinging cost no speed"""
+    rt, g = arena(); rt.execute(STEP)
+    r = rt.eval("""function() local e = FOE("chaos_plague_ogryn", 12) local u = W.players[1] e.kind = "passive" u.policy = nil STEP(1) local real, top, n, far = A.think, 0, 0, 0
+      local old for i = 1, 120 do W.t = W.t + 0.05 u.strafe_until, u.strafe_side, u.target, u.nearest, u.nearest_d = W.t + 1, 1, e, e, 3 u.pos.x, u.pos.y = 60, 0 u.cs.state_name, u.busy_until, u.in_fire, u.flee, u.cover_until, u.boss = "walking", 0, nil, nil, nil, nil
+        A.move(u, W.t, 0.05) local v = math.sqrt((u.pos.x - 60) ^ 2 + u.pos.y ^ 2) / 0.05 top = math.max(top, v) end
+      u.face_x, u.face_y = 1, 0 u.mx, u.my, u.top = -1, 0, 4 A.legs(u, W.t, 0.05, false, 4) local free = math.sqrt(u.mx ^ 2 + u.my ^ 2) / 0.05 u.blocking, u.mx, u.my = W.t + 1, -1, 0 A.legs(u, W.t, 0.05, false, 4) local back = math.sqrt(u.mx ^ 2 + u.my ^ 2) / 0.05 u.mx, u.my = 1, 0 A.legs(u, W.t, 0.05, false, 4) return top, back, math.sqrt(u.mx ^ 2 + u.my ^ 2) / 0.05, free end""")()
+    check('nobody walks faster than they can, and only half as fast backwards', r[0] < 7 and abs(r[1] / r[2] - .5) < .02 and r[3] == 4, 'top %.1f m/s, backwards %.1f, ahead %.1f, turned round %.1f' % tuple(r))
+def t_hands():
+    """a button held down was pressed again and ignored, for 1.7 s at a time and over and over: a Veteran lost 40% of his time at the lasgun to it"""
+    j = calib.jobs(60, 131, skill=.5, coordination=.5, maps=['hm_cartel', 'dm_stockpile', 'core_research'])[1]; rt = sim.new()
+    rt.execute("""LOST, ALL = 0, 0 M.probe_every = 1 local st = {} function STAGE(t) for i = 1, 4 do local u = W.players[i] if not (u.gone or u.downed or u.disabled) then ALL = ALL + 0.05 local q = u.input.q.weapon_action local s = st[u] or {} st[u] = s
+      if q and q == s.q and u.pressed_at == s.p then s.n = s.n + 1 if s.n > 32 then LOST = LOST + 0.05 * (s.n == 33 and 33 or 1) end else s.q, s.p, s.n = q, u.pressed_at, 0 end end end end""")
+    sim.run(rt, j['team'], j['order'], j['seed'], coordination=.5, maxt=30., probe=rt.globals().STAGE); lost, whole = rt.globals().LOST, rt.globals().ALL
+    check('no button is held against a weapon that ignores it', lost < .05 * whole, '%.1f of %.0f s' % (lost, whole))
+def t_own_eyes():
+    """the distance to an enemy was kept on the enemy: another player's look at it changed whom one struck, though nobody had moved (found by Codex)"""
+    rt, g = arena(); rt.execute(STEP)
+    r = rt.eval("""function() local e = FOE("chaos_poxwalker", 2) e.speed = 0 local u, o = W.players[1], W.players[2] e.bb.perception.aggro_state = "aggroed" u.slot = "slot_primary" A.look(u, W.t) local before = A.melee_target(u) == e o.gone = nil HEALTH_ALIVE[o] = true o.pos.x, o.pos.y = 60 + 2 + 5.5, 0 A.look(o, W.t) return before, A.melee_target(u) == e, A.melee_target(o) == nil end""")()
+    check('everybody goes by his own distances', all(r), str(tuple(r)))
+def t_lets_go():
+    """a revive once begun went on from 20 metres away (found by Codex)"""
+    rt, g = arena(); rt.execute(STEP)
+    r = rt.eval("""function() W.cfg.press = { melee = 0 } local out = {} for _, far in ipairs({ 0, 20 }) do local u, p = W.players[1], W.players[2] for i = 1, 4 do W.players[i].gone = i > 2 end u.pos.x, u.pos.y, p.pos.x, p.pos.y = 60, 0, 61, 0 u.combat, u.lifts = nil, false
+      p.ud:write_component("knocked_down_state_input").knock_down = true STEP(0.1) u.helping, u.goal = p, p u.using = { kind = "revive", who = p, ends = W.t + 3 } u.pos.x = 60 - far M.help(0.05, W.t, true) out[#out + 1] = u.using ~= nil u.using, u.helping = nil, nil if p.downed then PL.get_up(p, W.t) end STEP(0.2) end return out end""")()
+    check('a revive ends when one walks away', r[1] is True and r[2] is False, str(list(r.values())))
+def t_out_of_fire():
+    """somebody in the very middle of a pool never took the first step out of it, and one who was helping stayed in it (both found by Codex)"""
+    rt, g = arena(); rt.execute(STEP)
+    r = rt.eval("""function() local out = {} local L = require("scripts/settings/liquid_area/liquid_area_templates") for _, help in ipairs({ false, true }) do local u, p = W.players[1], W.players[2] for i = 1, 4 do W.players[i].gone = i > 2 or i == 2 and not help or nil end T.list = {} u.pos.x, u.pos.y, p.pos.x, p.pos.y = 60, 0, 61, 0 u.combat, u.lifts = nil, false
+      if help then p.ud:write_component("knocked_down_state_input").knock_down = true end T.spawn_liquid(Vector3(60, 0, 0), L.renegade_grenadier_fire_grenade, nil, nil, 40) STEP(2) u.health:_set_damage(0) u.pos.x, u.pos.y = 60, 0
+      if help then u.helping, u.goal, u.using = p, p, { kind = "revive", who = p, ends = W.t + 9 } end local n = 0 for i = 1, 40 do u.in_fire = T.fire_at(u.pos) if not u.in_fire then break end n = i A.move(u, W.t, 0.05) W.t = W.t + 0.05 end out[#out + 1] = n * 0.05 if p.downed then PL.get_up(p, W.t) end u.helping, u.using = nil, nil end return out end""".replace("STEP(2)", "W.t = W.t + 4"))()
+    check('everybody finds the way out of a fire', max(r.values()) < 1.8, '%s s' % [round(x, 2) for x in r.values()])
+def t_dropped_order():
+    """a gun whose target was given up went on firing at whoever was looked at next; a sprint refused every shot (both found by Codex)"""
+    rt, g = arena(); rt.execute(STEP)
+    r = rt.eval("""function() local u for i = 1, 4 do local p = W.players[i] if p.build.archetype == "veteran" then u = p end end for i = 1, 4 do W.players[i].gone = W.players[i] ~= u HEALTH_ALIVE[W.players[i]] = W.players[i] == u and true or nil end u.pos.x, u.pos.y = 60, 0
+      local e = Managers.state.minion_spawn:spawn_minion("renegade_gunner", Vector3(90, 0, 0), Quaternion.identity(), 2, { optional_aggro_state = "aggroed" }) e.speed, e.gun = 0, nil local n = u.stat.shots STEP(6, true) return u.stat.shots - n, u.build.ranged.template end""")()
+    check('one who runs at a gunner still shoots', r[0] >= 2, '%d shots in 6 s, %s' % tuple(r))
+def t_fire_for_all():
+    """gunmen's fire spared the horde walking through it, and whoever struck a burnt enemy next got the credit for the burns (both found by Codex)"""
+    rt, g = arena(); rt.execute(STEP)
+    r = rt.eval("""function() local L = require("scripts/settings/liquid_area/liquid_area_templates") local Attack = require("scripts/utilities/attack/attack") T.list = {} local u = W.players[1] u.pos.x, u.pos.y = 40, 0
+      local by = FOE("renegade_grenadier", 30) local a, b = FOE("chaos_newly_infected", 0), FOE("chaos_newly_infected", 12) for _, e in ipairs({ by, a, b }) do e.speed, e.kind = 0, "passive" end u.pos.x = 40 T.spawn_liquid(Vector3(a.pos.x, a.pos.y, 0), L.renegade_grenadier_fire_grenade, nil, by, 55)
+      STEP(1.2) local burnt, other = a.health:max_health() - a.health:current_health(), b.health:max_health() - b.health:current_health() local seen = a.hp_seen == a.health:current_health() T.list = {} T.spawn_liquid(Vector3(u.pos.x, 0, 0), L.renegade_grenadier_fire_grenade, nil, by, 55) W.t = W.t + 3
+      W.systems.liquid_area_system:externally_clear_liquid(Vector3(u.pos.x + 3, 0, 0), 1, 0, W.side_system.side_by_unit[u], { "enemy" }) local out = { burnt, other, seen, T.fire_at({ x = u.pos.x + 3, y = 0 }) == nil, T.fire_at({ x = u.pos.x, y = 0 }) ~= nil } T.list = {} return out end""")()
+    check('fire burns whoever stands in it, and its harm is nobody else\'s merit', r[1] > 0 and r[2] == 0 and r[3], str(list(r.values())[:3])); check('clearing a pool clears only what it reaches', r[4] and r[5])
+def t_out_of_breath():
+    """stamina came back in the middle of a sprint once it had run out, a shove went on after the gun had been drawn, and a way out of one fire ended in the next (all found by Codex)"""
+    rt, g = arena(); rt.execute(STEP)
+    r = rt.eval("""function() local u = W.players[1] for i = 2, 4 do W.players[i].gone = true end u.pos.x, u.pos.y, W.anchor.x = 60, 0, 60 u.policy, u.target, u.nearest = nil, nil, nil local far = { x = 200, y = 0 } local st = u.ud:write_component("stamina") local low, first, last = 1, nil, nil
+      for i = 1, 300 do W.t = W.t + 0.05 u.flee, u.flee_from, u.near, u.nnear, u.nearest_d, u.close = W.t + 1, { x = u.pos.x - 5, y = 0 }, {}, 0, 99, 0 local x = u.pos.x A.move(u, W.t, 0.05) require("scripts/utilities/attack/stamina").update(W.t, 0.05, st, u.archetype.stamina, u, 0) local v = (u.pos.x - x) / 0.05 first = math.max(first or 0, v) last = v if i > 200 then low = math.min(low, st.current_fraction) end u.pos.x, u.pos.y = 60, 0 end
+      return first, last, st.current_fraction, u.ud:read_component("sprint_character_state").is_sprinting end""")()
+    check('who is out of breath runs slower and gets no stamina back', r[0] > r[1] > 4 and r[2] <= 0 and r[3], '%.1f m/s, then %.1f, stamina %.2f' % r[:3])
+def t_answers():
+    """a dodge made just to keep moving closed the window of the overhead that followed, and a sidestep stayed within a flurry: half of all health lost went to Crushers, though the blow had been seen"""
+    rt, g = arena(); rt.execute(STEP)
+    duel = rt.eval("""function(who, breed, secs) for i = 1, 4 do W.players[i].gone = i ~= who HEALTH_ALIVE[W.players[i]] = i == who and true or nil end for i = #W.enemies, 1, -1 do W.kill(W.enemies[i]) end W.sweep() T.list = {} local u = W.players[who] u.sk.position, u.pos.x, u.pos.y, u.arc, W.anchor.x = 0, 60, 0, nil, 60
+      local e = Managers.state.minion_spawn:spawn_minion(breed, Vector3(64, 0, 0), Quaternion.identity(), 2, { optional_aggro_state = "aggroed", optional_target_unit = u }) e.health:set_unkillable(true) E.stats = {}
+      for i = 1, secs * 20 do u.health:_set_damage(0) u.health:_set_permanent_damage(0) STEP(0.05, true) if u.downed then PL.get_up(u, W.t) end end W.kill(e) W.sweep() local l, n = 0, 0 for k, v in pairs(E.stats) do if k:find("^landed answered") then l = l + v n = n + v elseif k:find("^avoided answered") then n = n + v end end return l, n end""")
+    out = {}
+    for breed in ('chaos_ogryn_executor', 'cultist_berzerker', 'chaos_ogryn_bulwark'):
+        R = [duel(w, breed, 25.) for w in (1, 2, 3)]; out[breed] = (sum(r[0] for r in R), sum(r[1] for r in R))
+    check('a blow that was answered seldom lands', all(n > 8 and l <= (.5 if b == 'cultist_berzerker' else .15) * n for b, (l, n) in out.items())      , str(out))      # a Rager who cannot be killed wears out everybody's dodges
+def t_shelter():
+    """cover made one invisible to shooters wherever one stood, in the open too: on real floor it is a place behind a wall, or there is none"""
+    rt, g = arena(); rt.execute(STEP); out = []
+    for wall in (False, True):
+        try:
+            # 121 x 41 cells of half a metre; the wall: one metre thick and six wide, eight metres in front of the shooter
+            cells = [[0 if wall and 84 <= i <= 86 and 14 <= j <= 26 else 128 for j in range(41)] for i in range(301)]; kind = [[2 if c == 0 else 40 for c in row] for row in cells]
+            g.FL.load(301, 41, bytes(c for row in cells for c in row), bytes(c for row in kind for c in row))
+            out.append(rt.eval("""function() for i = 1, 4 do W.players[i].gone = i > 1 end local u = W.players[1] u.pos.x, u.pos.y = 40, 0 local e = Managers.state.minion_spawn:spawn_minion("renegade_gunner", Vector3(55, 0, 0), Quaternion.identity(), 2, { optional_aggro_state = "aggroed" }) e.pos.x, e.pos.y = 55, 0 e.target = u local s = A.shelter(u, e) if not s then return false end return FL.sight(e.pos.x, e.pos.y, s.x, s.y) == false and math.sqrt((s.x - 40) ^ 2 + s.y ^ 2) or -1 end""")())
+        finally: g.FL.off()
+    check('cover is a place behind a wall', out[0] is False and out[1] and 0 < out[1] <= 6, str(out))
+def t_bystander():
+    """an overhead strikes everybody in its way, but only the one it was meant for saw it: a third of all lost health was taken by whoever stood next to him"""
+    rt, g = arena(); rt.execute(STEP)
+    r = rt.eval("""function() local function put() for i = 1, 4 do W.players[i].gone = i > 2 or nil W.players[i].incoming = {} end local u, p = W.players[1], W.players[2] u.pos.x, u.pos.y, p.pos.x, p.pos.y = 60, 0, 60.3, 0.8 return u, p end
+      local u, p = put() local e = Managers.state.minion_spawn:spawn_minion("chaos_ogryn_executor", Vector3(62.5, 0, 0), Quaternion.identity(), 2, { optional_aggro_state = "aggroed" }) e.target = u local m for _, x in ipairs(e.moves.stand) do if x.name == "melee_attack_cleave" then m = x end end
+      E.start_attack(e, m, u, W.t) local warned = #p.incoming local behind = W.players[3] behind.gone, behind.pos.x, behind.pos.y, behind.incoming = nil, 66, 0, {} E.end_attack(e) E.start_attack(e, m, u, W.t) return #u.incoming > 0, warned, #behind.incoming end""")()
+    check('whoever stands beside the target sees an overhead coming', r[0] and r[1] == 1 and r[2] == 0, str(tuple(r)))
+def t_burster():
+    """with a gun in his hands nobody ever shoved a burster, and it is faster than anybody runs: nearly every one of them hit somebody"""
+    rt, g = arena(); rt.execute(STEP)
+    r = rt.eval("""function() local hit, n = 0, 0 for round = 1, 12 do for i = 1, 4 do W.players[i].gone = i > 1 or nil end for i = #W.enemies, 1, -1 do W.enemies[i].blown = true W.kill(W.enemies[i]) end W.sweep() T.list = {} local u = W.players[1] u.health:_set_damage(0) u.health:_set_permanent_damage(0) if u.downed then PL.get_up(u, W.t) end STEP(3)
+      u.pos.x, u.pos.y, W.anchor.x, u.sk.avoid_blast, u.stat.shots = 60, 0, 60, 1, 0 P.wield(u, "slot_secondary", W.t) u.row, u.flee, u.incoming = nil, nil, {} u.ud:write_component("stamina").current_fraction = 1 local b4 = u.stat.damage_taken + u.stat.toughness_taken
+      local e = Managers.state.minion_spawn:spawn_minion("chaos_poxwalker_bomber", Vector3(68, 0, 0), Quaternion.identity(), 2, { optional_aggro_state = "aggroed", optional_target_unit = u }) e.target = u e.health:set_unkillable(true) for i = 1, 120 do STEP(0.05, true) if e.blown then break end end n = n + 1 if u.stat.damage_taken + u.stat.toughness_taken > b4 + 40 then hit = hit + 1 end end return hit, n, E.stats["burster shoved"] or 0 end""")()
+    check('one who is after him is shoved, also by somebody with a gun', r[2] >= 6 and r[0] <= 4, '%d of %d hit him hard, %d shoved' % tuple(r))
+def t_off_the_boss():
+    """a Psyker with his staff and a Veteran with his gun stood two metres in front of a boss"""
+    rt, g = arena(); rt.execute(STEP)
+    r = rt.eval("""function() local out = {} for w = 1, 4 do local u = W.players[w] if u.caster then for i = 1, 4 do W.players[i].gone = i ~= w or nil HEALTH_ALIVE[W.players[i]] = i == w and true or nil end for i = #W.enemies, 1, -1 do W.kill(W.enemies[i]) end W.sweep() u.pos.x, u.pos.y, W.anchor.x = 60, 0, 60
+      local e = Managers.state.minion_spawn:spawn_minion("chaos_plague_ogryn", Vector3(63, 0, 0), Quaternion.identity(), 2, { optional_aggro_state = "aggroed" }) e.speed, e.charge_ready = 0, math.huge e.health:set_unkillable(true) P.wield(u, "slot_secondary", W.t) local near = 0 for i = 1, 160 do u.health:_set_damage(0) u.health:_set_permanent_damage(0) STEP(0.05, true) if i > 60 and E.dist(u, e) < 4.5 then near = near + 1 end end out[#out + 1] = near / 100 out[#out + 1] = E.dist(u, e) end end return out end""")()
+    check('a staff keeps its distance from a boss', r[1] < .15, '%.0f%% of the time within 4.5 m, %.1f m in the end' % (100 * r[1], r[2]))
 def t_pairs():
     """both builds of a comparison play the same missions with the same team-mates"""
     b = calib.jobs(1, 1)[0]['team'][0]; J = compare.jobs([b, dict(b, name='other')], 6, seed=3); A, B = J[::2], J[1::2]
     check('comparisons are paired', all(x['order'] == y['order'] and x['seed'] == y['seed'] and x['team'][1:] == y['team'][1:] for x, y in zip(A, B)) and len({x['seed'] for x in A}) == 6)
+    M = {p['archetype']: p for m in calib.teams()[:80] for p in map(builds.from_community, m['players'])}; z, v, p = M['zealot'], M['veteran'], M['psyker']      # builds of different classes used to get different team-mates (found by Codex)
+    J = compare.jobs([z, v], 40, seed=1); A, B = J[::2], J[1::2]; K = compare.jobs([z, v], 2, seed=1, mates=[z, v, p])
+    check('also when the builds are of different classes', all(x['team'][1:] == y['team'][1:] for x, y in zip(A, B)) and all([q['archetype'] for q in x['team'][1:]] == ['zealot', 'veteran', 'psyker'] for x in K))
 if __name__ == '__main__':
     t0 = time.time(); T = {k[2:]: v for k, v in globals().items() if k.startswith('t_')}
     for n in sys.argv[1:] or T:

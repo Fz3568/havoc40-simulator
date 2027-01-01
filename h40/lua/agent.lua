@@ -9,6 +9,9 @@ local WT = require("scripts/settings/equipment/weapon_templates/weapon_templates
 local AT = require("scripts/settings/ability/ability_templates/ability_templates")
 local AttackIntensity = require("scripts/utilities/attack_intensity")
 local Stamina = require("scripts/utilities/attack/stamina")
+local PCC = require("scripts/settings/player_character/player_character_constants")
+local Sprint = require("scripts/extension_systems/character_state_machine/character_states/utilities/sprint")
+local Interrupt = require("scripts/utilities/attack/interrupt")
 local function gauss() return sqrt(-2 * log(max(1e-9, random()))) * cos(2 * pi * random()) end
 local function sigm(x) return 1 / (1 + exp(-x)) end
 local function logit(p) return log(p / (1 - p)) end
@@ -116,7 +119,9 @@ function A.role(u)
 	local bv = 0
 	if u.policy then for _, g in ipairs({ "melee", "ranged" }) do for _, r in ipairs(u.policy[g]) do local c = r.class.monster if c then bv = max(bv, c[1] / (1 + 3.5 * (c[6] or 0))) end end end end
 	u.boss_pull = max(0.6, min(2.6, bv / max(1, u.crowd_value) / 1.2))
-	return (best.ranged > best.melee * 1.8 or u.marksman >= 0.6) and "ranged" or "melee"      -- a good rifle is played as a rifle, though a blade clears hordes faster
+	-- Who fights with what: those who live off a staff or a crowd gun stay with it, everybody else clears what comes up to him with the blade and keeps the gun for
+	-- specials and gunmen. Good Veterans deal more with the sword than with the gun, whatever gun it is
+	return (u.build.ranged and u.build.ranged.template:find("forcestaff") or best.ranged > best.melee * 1.8) and "ranged" or "melee"
 end
 
 ---------------------------------------------------------------- abilities and blitzes as button sequences
@@ -312,7 +317,7 @@ local function look(u, t)                                     -- one pass over t
 	local best, bs = nil, 0
 	local nearest, nd = nil, 1e9
 	local pack, elites, asleep = 0, 0, 0
-	local hazard, gunner
+	local hazard, gunner, burster
 	local gd, crowd = 1e9, 0
 	local boss, bd = nil, 18
 	local sb, sbs = nil, 0                                   -- best sleeping target, for opening a fight
@@ -329,13 +334,15 @@ local function look(u, t)                                     -- one pass over t
 				local seen = W.notices(u, e, d) and (d < 7 or FL.on or awake or abs(e.pos.y) <= 6 or abs(dx) <= 9)
 				if awake and (e.gun or e.kind == "flamer" or e.kind == "grenadier" or e.kind == "netgunner") and d < 40 and d < gd then gunner, gd = e, d end
 				if awake and not e.gun and d < 9 and not e.breed.tags.special then crowd = crowd + 1 end
-				if awake and seen and e.kind == "bomber" and d < 7 then hazard = e end
+				if awake and seen and e.kind == "bomber" and d < 9 then
+					if d < 7 then hazard = e end
+					if e.target == u then burster = e end
+				end
 				if awake and seen and d < bd and (e.breed.tags.monster or e.kind == "captain") then boss, bd = e, d end
 				if awake and seen and d < nd and e.kind ~= "bomber" then nearest, nd = e, d end
 				if d < 6.5 and awake and (seen or not FL.on) then
 					n = n + 1
 					near[n] = e
-					e.d_tmp = d
 					if d < 3.4 and not e.staggered_until then close = close + 1 cx, cy = cx + dx, cy + dy press = press + (e.breed.challenge_rating or 1) end
 				end
 				if seen and awake then
@@ -365,6 +372,7 @@ local function look(u, t)                                     -- one pass over t
 		if t >= W.opening_t then best, bs, pack, elites = sb, sbs, pack + asleep, elites end
 	end
 	u.boss, u.boss_d, u.lean = boss, bd, lean
+	u.burster = burster
 	u.asleep, u.hazard, u.gunner, u.gunner_d, u.crowd = asleep, hazard, gunner, gd, crowd
 	for i = n + 1, u.nnear do near[i] = nil end
 	u.nnear, u.close, u.press = n, close, press
@@ -425,18 +433,20 @@ local function use(u, slot, row, target, t)
 end
 local function mix_near(u)
 	for k in pairs(mix) do mix[k] = nil end
-	for i = 1, u.nnear do local e = u.near[i] if e.d_tmp < 4 then local c = class_of(e.breed) mix[c] = (mix[c] or 0) + (c == "horde" and 0.15 or c == "monster" and 1.6 or 1) end end
+	for i = 1, u.nnear do local e = u.near[i] if E.dist(u, e) < 4 then local c = class_of(e.breed) mix[c] = (mix[c] or 0) + (c == "horde" and 0.15 or c == "monster" and 1.6 or 1) end end
 	return mix
 end
+local gaps = {}
 local function melee_target(u)                                -- faces where the most enemies stand, elites and attackers first
 	local best, bs = nil, -1
+	for i = 1, u.nnear do gaps[i] = E.dist(u, u.near[i]) end   -- his own distances, now: kept on the enemy, the last one to look overwrote everybody else's
 	for i = 1, u.nnear do
 		local e = u.near[i]
-		local d = e.d_tmp
+		local d = gaps[i]
 		if d < 4.2 and HEALTH_ALIVE[e] and e.kind ~= "bomber" then
 			local s = 1 + (danger(e) - 1) * 0.6 * u.sk.priority + (u.old_targets and 0 or 2.5 * u.sk.priority * focus(e, d)) + (e.attack and e.attack.target == u and 0.6 or 0) + (d < 2.6 and 1.5 or 0) - (e.staggered_until and 0.2 or 0)
 			local ex, ey = e.pos.x - u.pos.x, e.pos.y - u.pos.y
-			for j = 1, u.nnear do local o = u.near[j] if o ~= e and o.d_tmp < 3 then local dot = (ex * (o.pos.x - u.pos.x) + ey * (o.pos.y - u.pos.y)) / max(0.3, d * o.d_tmp) if dot > 0.6 then s = s + 0.35 end end end
+			for j = 1, u.nnear do local o = u.near[j] if o ~= e and gaps[j] < 3 then local dot = (ex * (o.pos.x - u.pos.x) + ey * (o.pos.y - u.pos.y)) / max(0.3, d * gaps[j]) if dot > 0.6 then s = s + 0.35 end end end
 			if (e.breed.tags.monster or e.kind == "captain") then s = s + 1.5 * (u.boss_pull - 1) end
 			if u.duty == "boss" and (e.breed.tags.monster or e.kind == "captain") then s = s + 2 * u.co.roles
 			elseif (u.duty == "guard" or u.duty == "boss") and e.attack and e.attack.target ~= u then s = s + 1.2 * u.co.roles end
@@ -463,6 +473,12 @@ local function decide(u, t)
 	local saves = felt < ammo
 	local hot = heat(u)
 	local mt = melee_target(u)
+	-- a burster right on its way to him: no time for the gun any more
+	local b = u.burster
+	if b and HEALTH_ALIVE[b] and E.dist(u, b) < 7.5 and A.shoves(u, b) then
+		if u.slot ~= "slot_primary" then u.reloading, u.vent, u.want_reload = nil, nil, nil P.wield(u, "slot_primary", t) u.input.q.weapon_action, u.row = nil, nil end
+		if u.close == 0 then u.target = b u.row = nil return end
+	end
 	local locked = u.close >= 1 or u.nearest_d < (u.frail and 2.4 or 3.6)
 	-- somebody is being held: that comes first
 	local h = u.rescue_target
@@ -504,15 +520,13 @@ local function decide(u, t)
 	if locked and not (urgent and u.close <= room) then
 		local m = mix_near(u)
 		local row, v = best_row(u, "melee", m, true)
-		local rr, rv = best_row(u, "ranged", m, true)
+		-- With somebody at arm's length the blade comes out, whatever the gun would do: it blocks, it shoves, and its kills give toughness back. Good Veterans with a
+		-- plasma gun, shotgun or boltgun deal two thirds of their damage with the sword, Zealots with a flamer nearly all. Only a staff stays in the hand, and
+		-- a gun just drawn for somebody is used first
+		local rr = best_row(u, "ranged", m, true)
 		if rr and ammo > 0.12 and hot < (u.caster and 0.88 or 0.8) and clip > 0 and not u.reloading then
-			-- a gun in a melee gives up blocking and pushing; scarce ammunition is worth more than its damage
-			local cost = (rr.class.near_horde or rr.class.horde)[4]
-			local scarce = cost > 0.01 and (0.45 + 0.45 * max(0, felt)) or 0.85
-			local drawn = u.slot == "slot_secondary" and t < (u.swap_ok or 0) and u.close <= 3      -- just drawn: it is used before it goes away again
-			-- scarce ammunition is not spent on a plain horde by somebody who fights with a blade
-			local plain = cost > 0.01 and (u.role == "melee" or saves) and u.elites == 0 and felt < 0.6 and u.tough:current_toughness_percent() > 0.3
-			if drawn or u.caster or not plain and rv * scarce * ((u.role == "ranged" or u.frail) and 1 or 0.8) > v * 1.15 then use(u, "slot_secondary", rr, mt or tgt, t) return end
+			local drawn = u.slot == "slot_secondary" and t < (u.swap_ok or 0) - 1.4 and u.close <= 1
+			if drawn or u.caster or u.frail then use(u, "slot_secondary", rr, mt or tgt, t) return end
 		end
 		if row and mt then
 			if u.slot == "slot_primary" and u.row and random() < sk.sloppy * 0.3 then return end
@@ -548,8 +562,9 @@ local function decide(u, t)
 		if row and v > 40 and worth and hot < (u.caster and 0.88 or 0.82) and d > 2.2 and (not short or d < 9) and not tgt.masked and W.view(u.pos, tgt.pos) then use(u, "slot_secondary", row, tgt, t) return end
 	end
 	if mt then local m = mix_near(u) local row = best_row(u, "melee", m, true) if row then use(u, "slot_primary", row, mt, t) return end end
-	-- nothing in reach: look at the nearest one, tidy up
+	-- nothing in reach: look at the nearest one, tidy up. The gun's last order ends here, or it would go on firing at whoever is looked at
 	u.target = u.nearest
+	if u.slot == "slot_secondary" and not u.reloading then u.row, u.input.q.weapon_action, u.seq_i, u.pre_i = nil, nil, 1, 1 end
 	if hot > 0.35 and u.nearest_d > 6 or hot > 0.8 then u.vent = true end
 	if clip < 0.55 and ammo > 0.02 and u.nearest_d > (u.role == "melee" and 14 or 7) and (select(3, ammo_left(u)) or 1) > 0 then u.want_reload = true end
 	if u.slot == "slot_secondary" and u.nearest_d < 8 and not u.reloading and not u.caster then P.wield(u, "slot_primary", t) u.row = nil end
@@ -574,10 +589,23 @@ local function wants_push(u, t)
 	local inputs = WT[u.build.melee.template].action_inputs
 	if not inputs.push or u.ud:read_component("stamina").current_fraction < 0.35 then return false end
 	local tight = 0
-	for i = 1, u.nnear do local e = u.near[i] if e.d_tmp < 2.5 and not e.staggered_until and not e.breed.tags.monster then tight = tight + 1 end end
+	for i = 1, u.nnear do local e = u.near[i] if E.dist(u, e) < 2.5 and not e.staggered_until and not e.breed.tags.monster then tight = tight + 1 end end
 	if tight < 3 then return false end
 	u.push_at = t + ((random() < u.sk.push and 1.6 or 4) + random()) * (u.duty == "guard" and 1 - 0.45 * u.co.roles or 1)
 	return true
+end
+-- a blow or shot the weapon has taken, not only one that was asked for: that is what the count, the clock of a burst and the breather go by
+local function struck(u, t, row, melee)
+	if not melee then u.stat.shots = u.stat.shots + 1 return end
+	u.stat.swings = u.stat.swings + 1
+	if t - (u.struck_t or -9) > 2 then u.burst = nil end      -- the last fight's clock has run out: this one starts fresh
+	u.struck_t = t
+	u.burst = u.burst or t + u.sk.burst * (0.4 - log(max(0.05, random())) * 0.6)
+	if t >= u.burst then
+		u.burst, u.rest_until = nil, t + 0.6 - log(max(0.03, random())) * u.sk.rest
+		u.seq_i, u.pre_i = 1, 1
+		u.power_up = #row.prefix == 0 and row.loop[1] == "special_action" and t + 0.35 or nil      -- the breather is when a weapon gets powered up
+	end
 end
 local function press_attack(u, t)
 	if u.macro then return run_macro(u, t) end
@@ -615,8 +643,17 @@ local function press_attack(u, t)
 	local tg = u.target
 	if u.in_cover and u.slot == "slot_secondary" and not u.reloading then local _, clip = ammo_left(u) if clip < 0.6 then u.want_reload = true end if heat(u) > 0.4 then u.vent = true end end
 	-- only enemies have a size: a friend the syringe was for is nobody to strike
-	if not row or not tg or not tg.size or not HEALTH_ALIVE[tg] or u.in_cover then if q.weapon_action and not u.blocking then q.weapon_action = nil end return end
+	if not row or not tg or not tg.size or not HEALTH_ALIVE[tg] or u.in_cover then
+		local off = B.trigger(u)                                 -- off the trigger: a gun that fires as long as the button is held would go on without a target
+		if off then if q.weapon_action ~= off then u.input:press("weapon_action", off, off) end
+		elseif q.weapon_action and not u.blocking then q.weapon_action = nil end
+		return
+	end
 	local melee = u.slot == "slot_primary"
+	if u.asked and not q.weapon_action then
+		if u.input.last == u.asked and (u.input.last_t or -1) >= u.asked_t then struck(u, t, u.asked_row, u.asked_melee) end
+		u.asked = nil
+	end
 	if melee and E.dist(u, tg) > D.blade_reach(u) + tg.size then return end
 	if q.weapon_action then
 		if t - (u.pressed_at or 0) > 1.7 then q.weapon_action = nil u.seq_i, u.pre_i = 1, 1 end
@@ -633,6 +670,14 @@ local function press_attack(u, t)
 		if u.pre_i <= #row.prefix then u.pre_i = u.pre_i + 1 else u.seq_i = u.seq_i % #row.loop + 1 end
 		if u.pre_i <= #row.prefix then tok = row.prefix[u.pre_i] else tok = row.loop[u.seq_i] end
 	end
+	local how = B.hands(u, tok)
+	if how == "on" then
+		if u.pre_i <= #row.prefix then u.pre_i = u.pre_i + 1 else u.seq_i = u.seq_i % #row.loop + 1 end
+		u.pressed_at = t
+		return
+	elseif how == "lost" then
+		if u.seq_i > 1 or u.pre_i > 1 then u.seq_i, u.pre_i = 1, 1 return end
+	elseif how then u.input:press("weapon_action", how, how) u.pressed_at = t return end
 	if tok:sub(1, 1) == "~" and not B.waited(u, tok, t - (u.pressed_at or t)) then return end
 	if u.pre_i <= #row.prefix then u.pre_i = u.pre_i + 1
 	else
@@ -641,19 +686,44 @@ local function press_attack(u, t)
 	end
 	if tok:sub(1, 1) ~= "~" then u.input:press("weapon_action", tok, tok) end
 	u.pressed_at = t
-	if melee and t - (u.struck_t or -9) > 2 then u.burst = nil end      -- the last fight's clock has run out: this one starts fresh
-	if melee and (tok:find("light_attack") or tok:find("heavy_attack")) then
-		u.burst = u.burst or t + u.sk.burst * (0.4 - log(max(0.05, random())) * 0.6)
-		if t >= u.burst then
-			u.burst, u.rest_until = nil, t + 0.6 - log(max(0.03, random())) * u.sk.rest
-			u.seq_i, u.pre_i = 1, 1
-			u.power_up = #row.prefix == 0 and row.loop[1] == "special_action" and t + 0.35 or nil      -- the breather is when a weapon gets powered up
-		end
-	end
-	if tok:find("attack") then u.stat.swings = u.stat.swings + 1 if melee then u.struck_t = t end end
+	if tok:find("light_attack") or tok:find("heavy_attack") or not melee and tok:find("shoot") and not tok:find("release") then u.asked, u.asked_t, u.asked_row, u.asked_melee = tok, t, row, melee end
 end
 
 ---------------------------------------------------------------- answering attacks
+-- Who takes cover, and until when: with toughness below the one, until it is above the other. Good players move at 3.3 m/s on average with nobody
+-- within 5 m and shooters about, so they do not sit behind walls for long
+A.COVER = { below = 0.5, enough = 0.8 }
+-- Cover is a place: the nearest floor within a few steps that the shooters do not see. Without one there is no cover, only keeping on the move
+function A.shelter(u, by)
+	local eyes = { by }
+	for i = 1, #W.enemies do local e = W.enemies[i] if e ~= by and e.gun and HEALTH_ALIVE[e] and (e.state == "shoot" or e.state == "aim") and e.target == u and #eyes < 4 then eyes[#eyes + 1] = e end end
+	for r = 1, 6 do
+		local n = r * 6
+		for i = 1, n do
+			local a = (i + u.index * 0.3) / n * 2 * pi
+			local x, y = u.pos.x + cos(a) * r, u.pos.y + sin(a) * r
+			if FL.ok(x, y) and FL.clear(u.pos.x, u.pos.y, x, y) and not T.fire_at({ x = x, y = y }) then
+				local safe = true
+				for k = 1, #eyes do if FL.sight(eyes[k].pos.x, eyes[k].pos.y, x, y) then safe = false break end end
+				if safe then return { x = x, y = y } end
+			end
+		end
+	end
+end
+local function take_cover(u, by, from, till, side)           -- answers whether there is any
+	if FL.on then
+		if u.tough:current_toughness_percent() > A.COVER.below then return false end
+		u.shelter = A.shelter(u, by)
+		if not u.shelter then return false end
+	end
+	u.cover_from, u.cover_until, u.cover_side = from, till, side
+	return true
+end
+local function crammed(u, x, y)                              -- how many stand about a spot, the nearer the more
+	local n = 0
+	for i = 1, u.nnear do local o = u.near[i] if HEALTH_ALIVE[o] then local d = sqrt((o.pos.x - x) ^ 2 + (o.pos.y - y) ^ 2) if d < 2.5 then n = n + 2.5 - d end end end
+	return n
+end
 local function away_from(u, e, side)
 	local dx, dy = u.pos.x - e.pos.x, u.pos.y - e.pos.y
 	local d = max(0.1, sqrt(dx * dx + dy * dy))
@@ -663,8 +733,37 @@ local function away_from(u, e, side)
 		if not side then s = random() < 0.5 and 1 or -1 end
 		if not FL.clear(u.pos.x, u.pos.y, u.pos.x - dy * s * 2.5, u.pos.y + dx * s * 2.5) and FL.clear(u.pos.x, u.pos.y, u.pos.x + dy * s * 2.5, u.pos.y - dx * s * 2.5) then s = -s end
 	end
+	-- to the side with fewer of them, if he looks
+	if u.nnear > 1 and random() < 0.5 + 0.5 * u.sk.look then
+		local a, b = crammed(u, u.pos.x - dy * s * 2.5, u.pos.y + dx * s * 2.5), crammed(u, u.pos.x + dy * s * 2.5, u.pos.y - dx * s * 2.5)
+		if b < a - 0.5 and (not FL.on or FL.clear(u.pos.x, u.pos.y, u.pos.x + dy * s * 2.5, u.pos.y - dx * s * 2.5)) then s = -s end
+	end
 	local lx, ly = -dy * s, dx * s
 	return dx, dy, lx, ly
+end
+-- A blow no block stops (Crushers, Maulers). Everybody knows its wind-up, and knows that a dodge already under way when it comes down to it does
+-- not count (BtMeleeAttackAction: one window, half a second, closed for whoever enters it dodging)
+local function crushing(a)
+	local k = a.attack
+	if not k then return false end
+	if k.crushing == nil then
+		local o = k.override and k.override[k.i]
+		local p = o and o.override_damage_profile or k.a.damage_profile
+		k.crushing = type(p) == "table" and p.unblockable or false
+	end
+	return k.crushing
+end
+-- A flurry or a swing that takes in everybody in front: stepping aside leaves one within its reach, and the next blow of a flurry turns along. Away from it
+local function wide(k) return k.sweep or #k.times > 1 end
+-- A burster that got through is met by the one it is after: blade out while it still runs, shoved as it lunges. Thought of once for each of them
+function A.shoves(u, e)
+	local plans = u.shove_plans
+	if not plans then plans = setmetatable({}, { __mode = "k" }) u.shove_plans = plans end
+	if plans[e] == nil then
+		if e.target ~= u or u.casting or u.using or u.helping then return false end
+		plans[e] = u.ud:read_component("stamina").current_fraction > 0.15 and random() < u.sk.avoid_blast * 0.8
+	end
+	return plans[e] and e.target == u
 end
 local function react(u, t)
 	local inc = u.incoming
@@ -672,7 +771,7 @@ local function react(u, t)
 	local n = 0
 	-- a grab, a sniper or an overhead on its way: the dodge is kept for that one, smaller blows are blocked instead
 	local big
-	for i = 1, #inc do local a = inc[i] if a.act and (a.grab or a.sniper) and a.at > t and a.at - t < 0.9 then big = a end end
+	for i = 1, #inc do local a = inc[i] if a.act and (a.grab or a.sniper or a.crush) and a.at > t and a.at - t < (a.crush and 1.1 or 0.9) then big = a end end
 	u.big_at = big and big.at or nil
 	for i = 1, #inc do
 		local a = inc[i]
@@ -686,20 +785,26 @@ local function react(u, t)
 				-- attention is limited: a crowd, an attacker behind one's back, being busy
 				local dx, dy = e.pos.x - u.pos.x, e.pos.y - u.pos.y
 				local d = max(0.1, sqrt(dx * dx + dy * dy))
-				local dot = (dx * (u.face_x or 1) + dy * (u.face_y or 0)) / d
+				local away = t - (u.turned_t or -9) < 0.12                  -- on the run, with his back to them
+				local dot = (dx * (away and u.turned_x or u.face_x or 1) + dy * (away and u.turned_y or u.face_y or 0)) / d
 				local load = max(0, u.close - 2) * 0.05 + (dot < -0.2 and 0.5 or dot < 0.4 and 0.2 or 0) + (u.helping and 0.35 or 0) + (u.casting and 0.3 or 0)
 				load = load + (A.FRONT[u.build.archetype] or 0) * (W.cfg.front_load or 1)
 				if a.grab or a.sniper then load = load * 0.35 end             -- hounds, trappers, mutants and snipers announce themselves loudly
 				local kind = a.grab and "grab" or a.sniper and "sniper" or a.burst and "burst" or a.blast and "blast" or a.ground and "ground" or tags.monster and "monster" or (tags.elite or tags.ogryn or e.kind == "captain") and "heavy" or "light"
 				E.count("seen " .. kind)
 				if a.attack then a.attack.kind = kind end
-				if random() < sigm(logit(p) - load) then a.act = true a.lead = e.kind == "mutant" and 0.24 + 0.1 * random() or 0.14 + 0.16 * random() if a.attack then a.attack.answered = true end else E.count("missed " .. kind) end
+				if random() < sigm(logit(p) - load) then
+					-- answered means in time: early enough to be out of reach when it lands, late enough to count
+					a.act, a.crush = true, crushing(a) or nil
+					a.lead = e.kind == "mutant" and 0.24 + 0.1 * random() or (a.crush or a.attack and wide(a.attack)) and 0.22 + 0.2 * random() or 0.17 + 0.18 * random()
+					if a.attack then a.attack.answered = true end else E.count("missed " .. kind) end
 			end
 			if a.act then
 				if a.blast then
 					-- with a blade in hand it is met and shoved away as it lands; otherwise away from it at once
 					local d = E.dist(u, e)
-					if not a.plan then a.plan = not u.casting and not u.reloading and not u.using and u.ud:read_component("stamina").current_fraction > 0.15 and random() < sk.avoid_blast * 0.8 and "shove" or "flee" end
+					if not a.plan then a.plan = A.shoves(u, e) and u.slot == "slot_primary" and not u.casting and "shove" or "flee" end
+					if a.plan == "shove" and u.slot ~= "slot_primary" then a.plan = "flee" end      -- he has drawn the gun meanwhile
 					if a.plan == "shove" and d >= 3 and t < a.at - 0.3 then u.stands_for = e u.stands_until = a.at
 					else
 						a.act = nil
@@ -720,23 +825,31 @@ local function react(u, t)
 					if t >= a.at - 0.25 then
 						a.act = nil
 						local d = E.dist(u, e)
-						if not a.flame and d > 6 and u.close == 0 and random() < sk.cover then u.cover_from, u.cover_until = t + 0.35 + random() * 0.4, t + 1.8 + random() * 1.8
+						if not a.flame and d > 6 and u.close == 0 and random() < sk.cover and take_cover(u, e, t + 0.35 + random() * 0.4, t + 1.8 + random() * 1.8) then
 						else u.strafe_until, u.strafe_side = t + 1.4, random() < 0.5 and 1 or -1 local _, _, lx, ly = away_from(u, e) if PL.dodge(u, lx, ly) then u.slide_until = t + 1.15 end end
 					end
 				elseif t >= a.at - a.lead then
 					a.act = nil
-					local ax, ay, lx, ly = away_from(u, e, u.dodge_side)
+					local side = u.dodge_side
+					if a.beside then                                  -- meant for somebody else: out of the line between the two, whichever way is shorter
+						local fx, fy = a.beside.pos.x - e.pos.x, a.beside.pos.y - e.pos.y
+						side = fx * (u.pos.y - e.pos.y) - fy * (u.pos.x - e.pos.x) >= 0 and 1 or -1
+					end
+					local ax, ay, lx, ly = away_from(u, e, side)
 					local ok
-					if big and a ~= big and not a.grab and not a.sniper then ok = false
+					if big and a ~= big and not a.grab and not a.sniper and not a.crush then ok = false
 					elseif a.pushable and u.slot == "slot_primary" and a.lead < 0.5 and random() < 0.35 then u.pushing_until = a.at + 0.15 if a.blast then require("scripts/utilities/attack/stagger").force_stagger(e, "medium", V3(-ax, -ay, 0), 1.5, 1, 0.3, u) u.flee, u.flee_from = t + 1, e.pos end ok = true
 					elseif a.grab or a.sniper then ok = PL.dodge(u, lx, ly)
 					elseif a.blast then ok = PL.dodge(u, ax, ay) u.flee, u.flee_from = t + 0.8, e.pos
+					elseif a.attack and wide(a.attack) then ok = PL.dodge(u, ax + lx * 0.3, ay + ly * 0.3)
 					elseif u.close >= 3 then ok = PL.dodge(u, ax * 0.85 + lx * 0.5, ay * 0.85 + ly * 0.5)
 					else ok = PL.dodge(u, lx * 0.85 + ax * 0.5, ly * 0.85 + ay * 0.5) end
-					if not ok and (a.grab or a.sniper) and t < a.at - 0.03 then a.act = true a.lead = 1      -- not possible this instant: again at once
+					if not ok and (a.grab or a.sniper or a.crush) and t < a.at - 0.03 then a.act = true a.lead = 1      -- not possible this instant: again at once
 					elseif ok then u.dodge_side = random() < 0.65 and u.dodge_side or (random() < 0.5 and 1 or -1)
-					elseif u.mv.is_dodging and not (big and a ~= big) then                                 -- the dodge under way covers this one too
-					elseif u.slot == "slot_primary" and not a.grab and not a.blast and u.ud:read_component("stamina").current_fraction > 0.12 then u.blocking = a.at + 0.12 u.stat.blocks = u.stat.blocks + 1 end
+					-- the dodge under way covers this one too, but only if it began after the blow's window opened
+					elseif u.mv.is_dodging and not (big and a ~= big) and (not a.attack or (u.dodge_from or -9) >= a.at - (a.attack.a.dodge_window or 0.5)) then
+					elseif u.slot == "slot_primary" and not a.grab and not a.blast and u.ud:read_component("stamina").current_fraction > 0.12 then u.blocking = a.at + 0.12 u.stat.blocks = u.stat.blocks + 1
+					elseif a.attack and t < a.at - 0.05 then a.act, a.lead = true, 1 end      -- nothing to block with: a new dodge as soon as his feet let him
 				end
 			end
 			n = n + 1
@@ -758,9 +871,7 @@ local function under_fire(u, t)
 	u.fire_think = t + 0.25 + 0.2 * random()
 	if (u.big_at or 0) > t then return end                            -- the dodge is kept for the grab that is coming
 	if u.in_cover or u.cover_until or E.dist(u, by) < 4.5 or random() > u.sk.avoid_shot then return end
-	if u.close == 0 and not u.helping and not u.using and not u.casting and random() < u.sk.cover then
-		u.cover_from, u.cover_until, u.cover_side = t + 0.3 + random() * 0.5, t + 1.6 + random() * 2, random() < 0.5 and 1 or -1
-	else
+	if not (u.close == 0 and not u.helping and not u.using and not u.casting and random() < u.sk.cover and take_cover(u, by, t + 0.3 + random() * 0.5, t + 1.6 + random() * 2, random() < 0.5 and 1 or -1)) then
 		local _, _, lx, ly = away_from(u, by, u.strafe_side)
 		if PL.dodge(u, lx, ly) then u.slide_until = t + 1.15 u.strafe_side = -(u.strafe_side or 1) end
 	end
@@ -872,7 +983,9 @@ local function post(u)                                       -- the guard's plac
 	if n > 1 then u.side = 1 elseif n < -2 then u.side = -1 elseif not u.side or (u.crowd or 0) == 0 then u.side = 1 end
 	local x, k = 0, 0                                        -- in front of the others where they are, not of where they are heading
 	for i = 1, #W.players do local p = W.players[i] if p ~= u and not (p.gone or p.downed) then x, k = x + p.pos.x, k + 1 end end
-	u.mid = k > 0 and x / k or W.anchor.x
+	-- The better the others keep their places behind him, the more he has to go by where the group is heading: measured from each other alone, he and
+	-- they once drifted back together until nobody went anywhere
+	u.mid = k > 0 and x / k + (W.anchor.x - x / k) * u.co.place or W.anchor.x
 	return u.mid + ahead * u.side, sin(u.off_a) * u.co.spread * 0.4
 end
 A.post = post
@@ -918,7 +1031,7 @@ end
 -- crowd: with this many within 9 m nobody walks up to them; they come by themselves, and one gives way before they are at arm's length.
 -- far: the same distance for somebody hanging back.
 A.WALKS_IN = { ogryn = true, zealot = true, dauntless = true }      -- they break up a crowd; everybody else goes at the Ogryn's pace
-A.KITE = { speed = .9, hold = .6, hop = 3.4, near = 5, far = 7, pull = 6, crowd = 4 }
+A.KITE = { speed = 1, hold = .6, hop = 3.4, near = 5, far = 7, pull = 6, crowd = 4 }
 local function crowd_dir(u)                                  -- away from those around, the nearest counting most
 	local x, y = 0, 0
 	for i = 1, u.nnear do
@@ -958,6 +1071,7 @@ local function step(u, tx, ty, speed, dt, stop, key)         -- key: this is a p
 	local d = sqrt(dx * dx + dy * dy)
 	if d <= (stop or 0.1) and not (FL.on and key and d > 1 and not FL.clear(u.pos.x, u.pos.y, tx, ty)) then return end
 	local s = min(d, speed * dt)
+	u.top = max(u.top, speed)
 	if FL.on then
 		if key then
 			local wx, wy, round = FL.way(u, tx, ty, key)
@@ -969,94 +1083,230 @@ local function step(u, tx, ty, speed, dt, stop, key)         -- key: this is a p
 	end
 	u.mx, u.my = u.mx + dx / d * s, u.my + dy / d * s
 end
-local function move(u, t, dt)
-	u.mx, u.my = 0, 0
-	frail(u, t)
+-- The shortest way out of everything that burns: the nearest floor outside all pools that can be walked to in a straight line, else just the nearest
+function A.out_of_fire(u, t)
+	local w = u.fire_way
+	if w and t < w.t and not T.fire_at(w) then return w.x, w.y end
+	local spare
+	for r = 0.5, 9, 0.5 do
+		local n = max(8, floor(r * 6))
+		local from = u.index * 0.7
+		for i = 1, n do
+			local a = from + i / n * 2 * pi
+			local x, y = u.pos.x + cos(a) * r, u.pos.y + sin(a) * r
+			if (not FL.on or FL.ok(x, y)) and not T.fire_at({ x = x, y = y }) then
+				if not FL.on or FL.clear(u.pos.x, u.pos.y, x, y) then
+					local k = (r + 0.5) / r                            -- half a metre further, so as not to stand in its edge
+					local fx, fy = u.pos.x + (x - u.pos.x) * k, u.pos.y + (y - u.pos.y) * k
+					if not T.fire_at({ x = fx, y = fy }) and (not FL.on or FL.clear(u.pos.x, u.pos.y, fx, fy)) then x, y = fx, fy end
+					u.fire_way = { x = x, y = y, t = t + 0.5 }
+					return x, y
+				end
+				spare = spare or { x = x, y = y, t = t + 0.5 }
+			end
+		end
+	end
+	u.fire_way = spare
+	if spare then return spare.x, spare.y end
+end
+function A.stop_sprint(u)
+	local sc = u.ud:write_component("sprint_character_state")
+	if sc.is_sprinting then sc.is_sprinting = false Stamina.set_regeneration_paused(u.ud:write_component("stamina"), false) end
+end
+-- What the legs make of it (player_character_state_walking, _sprinting, accelerated_local_space_movement): several wishes at once never add up to more
+-- than one goes at, backwards it is half as fast, swinging, aiming and charging have their own pace, and a sprint without stamina is worth half.
+-- So nobody walks backwards for long: good players make 3 m/s and more in any crowd. Whoever has his hands free turns round and goes, his back to them
+local BACK = PCC.backward_move_scale
+local FREE = { reload_state = true, reload_shotgun = true, vent_warp_charge = true, vent_overheat = true, wield = true, unwield = true }
+local function busy(u)                                       -- do the hands need the eyes on the enemy?
+	if u.blocking or u.macro or u.slot == "slot_secondary" and u.ud:read_component("alternate_fire").is_active then return true end
+	local name = u.ud:read_component("weapon_action").current_action_name
+	if name == "none" then return false end
+	local tpl = WT[u.slot == "slot_primary" and u.build.melee.template or u.slot == "slot_secondary" and u.build.ranged.template or ""]
+	local a = tpl and tpl.actions[name]
+	return not (a and FREE[a.kind])
+end
+local function may_sprint(u, t)                              -- the game's own conditions (Sprint.check), as far as they are not about the keyboard
+	if u.input.q.weapon_action or u.blocking or u.ud:read_component("alternate_fire").is_active or u.buffs:has_keyword("no_sprint") then return false end
+	local w = u.ud:read_component("weapon_action")
+	if w.current_action_name == "none" then return true end
+	if t < (w.sprint_ready_time or 0) then return false end
+	local tpl = WT[w.template_name]
+	local a = tpl and tpl.actions[w.current_action_name]
+	return not (a and Sprint.prevent_sprint(a))
+end
+local function breathless(u)                                 -- seconds run without stamina: within one of them the extra speed falls to its share
+	local st = u.archetype.stamina
+	local over = u.ud:read_component("sprint_character_state").sprint_overtime or 0
+	return 1 + (st.no_stamina_sprint_speed_multiplier - 1) * min(1, over / st.no_stamina_sprint_speed_deceleration_time)
+end
+local function legs(u, t, dt, sprint, v)
+	local l = sqrt(u.mx * u.mx + u.my * u.my)
+	if l < 1e-6 then return false end
+	local s = min(l / dt, u.top)
+	local sprints = sprint and s > v and may_sprint(u, t)      -- a button pressed ends a sprint, or the weapon would refuse it all the way
+	if not sprints then s = min(s, v) end
+	if sprints then s = v + (s - v) * breathless(u)
+	else
+		local ahead, side = (u.mx * (u.face_x or 1) + u.my * (u.face_y or 0)) / l, abs(u.mx * (u.face_y or 0) - u.my * (u.face_x or 1)) / l
+		if ahead < 0 then
+			if busy(u) then s = s * (1 + (BACK - 1) * sqrt(cos(atan2(side, -ahead))))
+			else u.turned_t, u.turned_x, u.turned_y = t, u.mx / l, u.my / l end
+		end
+	end
+	s = s * (u.weapon_ext:move_speed_modifier(t) or 1)
+	u.mx, u.my = u.mx / l * s * dt, u.my / l * s * dt
+	return sprints
+end
+A.OFF_BOSS = 8                                               -- metres a gun or staff keeps from a boss: a stomp reaches 4.3, a combination steps after one
+-- Where somebody goes. One wish at a time, the first on the list that applies: several at once used to add up to speeds and ways nobody had wanted.
+-- Each answers with a place (x, y), how fast, how near is near enough, whose map of ways round corners to use, and whether it is a sprint; "stay" stands still.
+local order = {}
+local function go(x, y, speed, stop, key, sprint) order.x, order.y, order.speed, order.stop, order.key, order.sprint = x, y, speed, stop, key, sprint or false return order end
+local function towards(u, dx, dy, speed, sprint) return go(u.pos.x + dx * 5, u.pos.y + dy * 5 + 0.01, speed, nil, nil, sprint) end      -- only a direction
+local function hunts(u)                                      -- shooters left standing are run down, if nothing else is at hand
+	return u.gunner and HEALTH_ALIVE[u.gunner] and not u.frail and (u.crowd or 0) <= 3 and u.close == 0 and not W.anchor.fall_back and u.health:current_health_percent() > 0.3 and u.tough:current_toughness_percent() > 0.35
+		and u.gunner_d > (u.role == "ranged" and 9 or 1.9) and u.gunner_d < 34 or false
+end
+local WISHES = {
+	{ "blast", function (u, t, c)
+		if u.hazard and HEALTH_ALIVE[u.hazard] and not (u.stands_for == u.hazard and t < (u.stands_until or 0)) and not A.shoves(u, u.hazard) and not (u.flee and t < u.flee) and E.dist(u, u.hazard) < 6.5 then u.flee, u.flee_from = t + 0.2, u.hazard.pos end
+		if not u.flee or t >= u.flee then return end
+		local dx, dy = u.pos.x - u.flee_from.x, u.pos.y - u.flee_from.y
+		local d = max(0.1, sqrt(dx * dx + dy * dy))
+		return towards(u, dx / d, dy / d, c.run, true)
+	end },
+	{ "fire", function (u, t, c)                              -- before helping, unless that is as good as done
+		if not u.in_fire or u.using and u.using.ends - t < 1 then return end
+		local x, y = A.out_of_fire(u, t)
+		return x and go(x, y, c.run, 0.05, u.way_there, true)
+	end },
+	{ "help", function (u, t, c) return u.helping and u.goal and go(u.goal.pos.x, u.goal.pos.y, c.run, u.reach_goal or 1.2, u.goal, true) end },
+	{ "cover", function (u, t, c)
+		if u.in_cover then return "stay" end
+		if u.shelter then return go(u.shelter.x, u.shelter.y, c.run, 0.3, u.way_there, true) end
+		if not (u.cover_until and t < u.cover_from and u.fired_by and u.close == 0) then return end
+		local _, _, lx, ly = away_from(u, u.fired_by, u.cover_side)
+		return towards(u, lx, ly, c.run, true)
+	end },
+	{ "give ground", function (u, t, c)                       -- toughness gone: out of reach for a moment, blade up, towards the others, until it has come back a little
+		if c.tough < 0.25 and not c.stays and t >= (u.back_ok or 0) and (u.close >= 1 or t - (u.fired_on or -9) < 0.6) then
+			u.back_ok = t + 3.5
+			if random() < u.sk.give_ground then u.back_until = t + 1.3 + random() E.count("backed off") if u.close >= 1 and u.nearest then local ax, ay = away_from(u, u.nearest) PL.dodge(u, ax, ay) end end
+		end
+		if not (u.back_until and t < u.back_until and c.tough < 0.6) then return end
+		local d = max(0.1, sqrt(u.cx * u.cx + u.cy * u.cy))
+		local bx, by = u.close >= 1 and -u.cx / d or -1, u.close >= 1 and -u.cy / d or 0
+		local hx, hy = W.anchor.x - 3 - u.pos.x, -u.pos.y
+		local h = max(0.1, sqrt(hx * hx + hy * hy))
+		if u.slot == "slot_primary" and u.close >= 1 and u.ud:read_component("stamina").current_fraction > 0.1 then u.blocking = max(u.blocking or 0, t + 0.12) end
+		return towards(u, bx + hx / h * 0.5, by + hy / h * 0.5, c.run, true)
+	end },
+	{ "catch up", function (u, t, c)                          -- too far from the others
+		if u.close == 0 and (c.off > 12 or W.anchor.fall_back and c.off > 5) and not (hunts(u) and c.off < 22) then return go(c.x, c.y, c.run, nil, u.way_home, true) end
+	end },
+	{ "sidestep", function (u, t, c)                          -- shot at, with nobody near
+		if u.close > 0 or not u.target or not u.strafe_until or t >= u.strafe_until then return end
+		local _, _, lx, ly = away_from(u, u.target, u.strafe_side)
+		return towards(u, lx, ly, c.walk)
+	end },
+	{ "off the boss", function (u, t, c)                      -- a gun or a staff works from afar: with one in his hands nobody stays within a boss's reach, least of all the one it is after
+		local b = u.boss
+		if not b or not HEALTH_ALIVE[b] or c.stays or u.slot ~= "slot_secondary" and not u.caster then return end
+		local after = b.target == u
+		if u.boss_d > (after and A.OFF_BOSS or A.OFF_BOSS - 1.5) then return end
+		local dx, dy = (u.pos.x - b.pos.x) / max(u.boss_d, 0.1), (u.pos.y - b.pos.y) / max(u.boss_d, 0.1)
+		local hx, hy = c.x0 - u.pos.x, c.y0 - u.pos.y
+		local h = max(0.1, sqrt(hx * hx + hy * hy))
+		local pull = after and 0.25 or 0.5
+		return towards(u, dx + hx / h * pull, dy + hy / h * pull, c.run, true)
+	end },
+	{ "boss", function (u, t, c)                              -- somebody built for bosses walks over to one
+		return u.boss and HEALTH_ALIVE[u.boss] and not u.frail and u.boss_pull >= 1.5 and u.role == "melee" and u.boss_d > 2.6 and u.close <= 4 and c.tough > 0.2 and not W.anchor.fall_back and go(u.boss.pos.x, u.boss.pos.y, c.walk, 2.2, u.way_there)
+	end },
+	{ "hold a spot", function (u, t, c)                       -- only side steps; without real floors only
+		if u.close < 1 or not u.arc or u.arc >= 3 then return end
+		if t > (u.circle_t or 0) then u.circle_t, u.circle = t + 0.6 + random(), random() < 0.5 and 1 or -1 end
+		hop(u, t)
+		return towards(u, -sin(u.arc_dir) * u.circle, cos(u.arc_dir) * u.circle, c.walk * A.KITE.hold)
+	end },
+	{ "step up", function (u, t, c) return u.nearest_d > 2.3 and A.steps_up(u, t) and go(u.nearest.pos.x, u.nearest.pos.y, c.walk, A.WALKS_IN[u.build.archetype] and 1.9 or 3, u.way_there) end },
+	{ "circle", function (u, t, c)                            -- never standing still in a melee: giving way and going round them, drawn back to one's place once far out
+		if (u.nearest_d or 9) >= (u.frail and A.KITE.far or (u.slot == "slot_secondary" or (u.crowd or 0) >= A.KITE.crowd) and A.KITE.near or 3.6) then return end
+		hop(u, t)
+		local bx, by = crowd_dir(u)
+		if t > (u.circle_t or 0) then u.circle_t, u.circle = t + 1.2 + 2 * random(), random() < 0.5 and 1 or -1 end
+		local lx, ly = -by * u.circle, bx * u.circle
+		local hx, hy = c.x0 - u.pos.x, c.y0 - u.pos.y
+		local h = max(0.1, sqrt(hx * hx + hy * hy))
+		local pull = c.post and max(0, min(1.2, (h - 1.5) / 4)) or max(0, min(1.2, (h - A.KITE.pull) / 6))
+		local give, round = c.stays and 0 or (c.holds or A.steps_up(u, t)) and 0.3 or 0.8, 0.6
+		if busy(u) then give, round = give * 0.4, 1 end        -- while he swings he goes round them, not backwards
+		return towards(u, bx * give + lx * round + hx / h * pull, by * give + ly * round + hy / h * pull, c.walk * A.KITE.speed * (0.8 + 0.25 * u.sk.footwork))
+	end },
+	{ "hunt", function (u, t, c) return hunts(u) and go(u.gunner.pos.x, u.gunner.pos.y, c.run, u.role == "ranged" and 9 or 1.9, u.way_there, true) end },
+	{ "go at them", function (u, t, c)
+		local e = u.nearest
+		return e and u.target and HEALTH_ALIVE[u.target] and HEALTH_ALIVE[e] and not u.frail and u.slot == "slot_primary" and u.nearest_d > 2.3 and u.nearest_d < 9 and ((u.crowd or 0) < A.KITE.crowd or A.WALKS_IN[u.build.archetype])
+			and (c.tough > 0.2 or e.gun) and go(e.pos.x, e.pos.y, c.walk, 1.9, u.way_there)
+	end },
+	{ "one's place", function (u, t, c)
+		if c.off <= 1.2 then return end
+		if c.post and u.nearest_d > 8 then return go(c.x, c.y, c.run * min(1, c.off / 2), nil, u.way_home, true) end
+		return go(c.x, c.y, c.walk * (u.nearest_d < 6 and 0.5 or 1) * min(1, c.off / 3), nil, u.way_home)
+	end },
+}
+A.WISHES = WISHES
+local ctx = {}
+local function circumstances(u, t)                            -- what all wishes look at: how fast he is, and where his place is
+	local c = ctx
 	local px, py = post(u)
-	local holds = px and not u.frail                         -- the guard gives way less than the others
-	local stays = A.holds_ground(u)
-	local hx0, hy0 = px, py                                  -- where one wants to be: one's post, one's place behind the Ogryn, or with the others
+	c.post = px ~= nil
+	c.holds = px and not u.frail or false                     -- the guard gives way less than the others
+	c.stays = A.holds_ground(u)
+	c.tough = u.tough:current_toughness_percent()
+	local x0, y0 = px, py                                    -- where one wants to be: one's post, one's place behind the Ogryn, or with the others
 	if not px then
 		local x, y = A.place(u, t)
 		local w = x and u.co.place or 0
 		local bx, by = W.anchor.x + cos(u.off_a) * u.co.spread * (u.role == "ranged" and 1.1 or 1) - (u.role == "ranged" and 1.5 or 0), sin(u.off_a) * u.co.spread
 		if W.anchor.fall_back then w = w * 0.5 end
-		hx0, hy0 = x and bx + (x - bx) * w or bx, y and by + (y - by) * w or by
-		hx0 = max(1, hx0)
-		if W.med and not stays and u.health:current_health_percent() < 0.6 then hx0, hy0 = W.med.x, 0 end      -- the med crate heals only next to it
+		x0, y0 = max(1, x and bx + (x - bx) * w or bx), y and by + (y - by) * w or by
+		if W.med and not c.stays and u.health:current_health_percent() < 0.6 then x0, y0 = W.med.x, 0 end      -- the med crate heals only next to it
 	end
-	if FL.on then hx0, hy0 = FL.near(hx0, hy0) u.way_home, u.way_there = u.way_home or {}, u.way_there or {} end
-	local v = SPEED * (u.buffs:stat_buffs().movement_speed or 1)
-	local run = v * u.archetype.sprint.sprint_move_speed / SPEED * (u.buffs:stat_buffs().sprint_movement_speed or 1)
-	if u.cover_until then u.in_cover = t >= u.cover_from and t < u.cover_until and u.close == 0 if t >= u.cover_until or u.close > 0 then u.cover_until, u.in_cover = nil, nil end end
-	local sprint, dash
-	if u.hazard and HEALTH_ALIVE[u.hazard] and not (u.stands_for == u.hazard and t < (u.stands_until or 0)) and not (u.flee and t < u.flee) and E.dist(u, u.hazard) < 6.5 then u.flee, u.flee_from = t + 0.2, u.hazard.pos end
-	if u.flee and t < u.flee then local dx, dy = u.pos.x - u.flee_from.x, u.pos.y - u.flee_from.y local d = max(0.1, sqrt(dx * dx + dy * dy)) step(u, u.pos.x + dx / d * 5, u.pos.y + dy / d * 5 + 0.01, run, dt)
-	elseif u.helping and u.goal then step(u, u.goal.pos.x, u.goal.pos.y, run, dt, u.reach_goal or 1.2, u.goal) sprint = true
-	elseif u.cover_until and t < u.cover_from and u.fired_by and u.close == 0 then
-		local _, _, lx, ly = away_from(u, u.fired_by, u.cover_side)
-		step(u, u.pos.x + lx * 5, u.pos.y + ly * 5 + 0.01, run, dt)
-		sprint, dash = true, true
-	elseif u.in_fire then local l = u.in_fire local dx, dy = u.pos.x - l.pos.x, u.pos.y - l.pos.y local d = max(0.1, sqrt(dx * dx + dy * dy)) step(u, u.pos.x + dx / d * 6 + 0.01, u.pos.y + dy / d * 6, run, dt)
-	else
-		local tg = u.target
-		if u.strafe_until and t < u.strafe_until and tg then local _, _, lx, ly = away_from(u, tg, u.strafe_side) step(u, u.pos.x + lx * 5, u.pos.y + ly * 5, v, dt) end
-		-- toughness gone: out of reach for a moment, blade up, towards the others, until it has come back a little
-		local tp = u.tough:current_toughness_percent()
-		if tp < 0.25 and not stays and t >= (u.back_ok or 0) and (u.close >= 1 or t - (u.fired_on or -9) < 0.6) then
-			u.back_ok = t + 3.5
-			if random() < u.sk.give_ground then u.back_until = t + 1.3 + random() E.count("backed off") if u.close >= 1 then local e = u.nearest if e then local ax, ay = away_from(u, e) PL.dodge(u, ax, ay) end end end
-		end
-		if u.back_until and t < u.back_until and tp < 0.6 then
-			local d = max(0.1, sqrt(u.cx * u.cx + u.cy * u.cy))
-			local bx, by = u.close >= 1 and -u.cx / d or -1, u.close >= 1 and -u.cy / d or 0
-			local hx, hy = W.anchor.x - 3 - u.pos.x, -u.pos.y
-			local h = max(0.1, sqrt(hx * hx + hy * hy))
-			step(u, u.pos.x + (bx + hx / h * 0.5) * 5, u.pos.y + (by + hy / h * 0.5) * 5, run, dt)
-			sprint = true
-			if u.slot == "slot_primary" and u.close >= 1 and u.ud:read_component("stamina").current_fraction > 0.1 then u.blocking = max(u.blocking or 0, t + 0.12) end
-		elseif u.close >= 1 and u.arc and u.arc < 3 then                     -- holding a spot: only side steps
-			if t > (u.circle_t or 0) then u.circle_t, u.circle = t + 0.6 + random(), random() < 0.5 and 1 or -1 end
-			local lx, ly = -sin(u.arc_dir) * u.circle, cos(u.arc_dir) * u.circle
-			step(u, u.pos.x + lx * 5, u.pos.y + ly * 5, v * A.KITE.hold, dt)
-			hop(u, t)
-		elseif u.nearest_d > 2.3 and A.steps_up(u, t) then step(u, u.nearest.pos.x, u.nearest.pos.y, v, dt, A.WALKS_IN[u.build.archetype] and 1.9 or 3, u.way_there)
-		elseif (u.nearest_d or 9) < (u.frail and A.KITE.far or (u.slot == "slot_secondary" or (u.crowd or 0) >= A.KITE.crowd) and A.KITE.near or 3.6) then            -- never standing still in a melee: backing off and circling
-			hop(u, t)
-			local bx, by = crowd_dir(u)
-			if t > (u.circle_t or 0) then u.circle_t, u.circle = t + 1.2 + 2 * random(), random() < 0.5 and 1 or -1 end
-			local lx, ly = -by * u.circle, bx * u.circle
-			local hx, hy = hx0 - u.pos.x, hy0 - u.pos.y              -- back to one's place once far out
-			local h = max(0.1, sqrt(hx * hx + hy * hy))
-			local pull = px and max(0, min(1.2, (h - 1.5) / 4)) or max(0, min(1.2, (h - A.KITE.pull) / 6))
-			local give = stays and 0 or (holds or A.steps_up(u, t)) and 0.3 or 0.8
-			local vx, vy = bx * give + lx * 0.6 + hx / h * pull, by * give + ly * 0.6 + hy / h * pull
-			step(u, u.pos.x + vx * 5, u.pos.y + vy * 5, v * A.KITE.speed * (0.8 + 0.25 * u.sk.footwork), dt)
-		elseif tg and HEALTH_ALIVE[tg] and not u.frail and u.slot == "slot_primary" and u.nearest_d > 2.3 and (u.nearest_d < 9) and ((u.crowd or 0) < A.KITE.crowd or A.WALKS_IN[u.build.archetype]) and not u.in_cover then
-			local e = u.nearest
-			if u.tough:current_toughness_percent() > 0.2 or e.gun then step(u, e.pos.x, e.pos.y, v, dt, 1.9, u.way_there) end
-		end
-		-- somebody built for bosses walks over to one
-		if u.boss and HEALTH_ALIVE[u.boss] and not u.frail and u.boss_pull >= 1.5 and u.role == "melee" and u.boss_d > 2.6 and u.close <= 4 and tp > 0.2 and not W.anchor.fall_back then step(u, u.boss.pos.x, u.boss.pos.y, v, dt, 2.2, u.way_there) end
-		-- shooters left standing are run down: melee fighters go all the way, the others to a sure distance
-		local hunting
-		if u.gunner and HEALTH_ALIVE[u.gunner] and not u.frail and (u.crowd or 0) <= 3 and u.close == 0 and not u.in_cover and not W.anchor.fall_back and u.health:current_health_percent() > 0.3 and u.tough:current_toughness_percent() > 0.35 then
-			local want = u.role == "ranged" and 9 or 1.9
-			if u.gunner_d > want and u.gunner_d < 34 then step(u, u.gunner.pos.x, u.gunner.pos.y, run, dt, want, u.way_there) sprint, hunting = true, true end
-		end
-		-- drift back to one's place in the group
-		local ax, ay = hx0, hy0
-		if (u.duty == "guard" or u.duty == "boss") and not u.frail and u.co.roles > 0.05 and not W.anchor.fall_back then      -- next to whoever is pressed hardest; the boss hunter lends the guard a hand
-			local m, mc = nil, px and max(1.5, u.close) or 1.5      -- the guard leaves his post only for somebody worse off than he is
-			for i = 1, #W.players do local p = W.players[i] if p ~= u and not p.gone and p.close + (p.downed and 3 or 0) > mc and E.dist(u, p) < 16 then m, mc = p, p.close + (p.downed and 3 or 0) end end
-			if m then local r = u.co.roles * (u.duty == "guard" and 0.8 or 0.4) ax, ay = ax + (m.pos.x - ax) * r, ay + (m.pos.y - ay) * r end
-		end
-		local dx, dy = ax - u.pos.x, ay - u.pos.y
-		local d = sqrt(dx * dx + dy * dy)
-		if d > 1.2 and not (hunting and d < 22) then
-			local w = u.close > 0 and (d > (px and 2.5 or 7) and 0.6 or 0) or u.nearest_d < 6 and 0.5 or 1
-			if d > 12 or W.anchor.fall_back and d > 5 then w = 1.25 end
-			if px and u.nearest_d > 8 then step(u, ax, ay, run * min(1, d / 2), dt, nil, u.way_home) else step(u, ax, ay, v * w * min(1, d / 3), dt, nil, u.way_home) end
+	u.behind = max(0, min(14, W.anchor.x - x0))                -- whose place is further back is not a straggler
+	if FL.on then x0, y0 = FL.near(x0, y0) u.way_home, u.way_there = u.way_home or {}, u.way_there or {} end
+	c.x0, c.y0, c.x, c.y = x0, y0, x0, y0
+	if (u.duty == "guard" or u.duty == "boss") and not u.frail and u.co.roles > 0.05 and not W.anchor.fall_back then      -- next to whoever is pressed hardest; the boss hunter lends the guard a hand
+		local m, mc = nil, px and max(1.5, u.close) or 1.5      -- the guard leaves his post only for somebody worse off than he is
+		for i = 1, #W.players do local p = W.players[i] if p ~= u and not p.gone and p.close + (p.downed and 3 or 0) > mc and E.dist(u, p) < 16 then m, mc = p, p.close + (p.downed and 3 or 0) end end
+		if m then local r = u.co.roles * (u.duty == "guard" and 0.8 or 0.4) c.x, c.y = x0 + (m.pos.x - x0) * r, y0 + (m.pos.y - y0) * r end
+	end
+	c.off = sqrt((c.x - u.pos.x) ^ 2 + (c.y - u.pos.y) ^ 2)
+	local sb = u.buffs:stat_buffs()
+	local light = u.weapon_ext:sprint_template()               -- a light weapon is run with faster than a heavy one
+	c.walk = SPEED * (sb.movement_speed or 1)
+	c.run = c.walk * (u.archetype.sprint.sprint_move_speed + (light and light.sprint_speed_mod or 0)) / SPEED * (sb.sprint_movement_speed or 1)
+	return c
+end
+local function move(u, t, dt)
+	u.mx, u.my, u.top = 0, 0, 0
+	frail(u, t)
+	local c = circumstances(u, t)
+	if u.cover_until then
+		if t >= u.cover_until or u.close > 0 or u.in_cover and u.shelter and c.tough > A.COVER.enough and not u.reloading then u.cover_until, u.in_cover, u.shelter = nil, nil, nil
+		elseif u.shelter then                                -- behind a real wall: once he is there
+			if not u.in_cover then u.in_cover = (u.pos.x - u.shelter.x) ^ 2 + (u.pos.y - u.shelter.y) ^ 2 < 0.25 if t > u.cover_from + 2 and not u.in_cover then u.cover_until, u.shelter = nil, nil end end
+		else u.in_cover = t >= u.cover_from end
+	end
+	local sprint, v = false, c.walk
+	u.wish = nil
+	for i = 1, #WISHES do
+		local o = WISHES[i][2](u, t, c)
+		if o then
+			u.wish = WISHES[i][1]
+			if o ~= "stay" then step(u, o.x, o.y, o.speed, dt, o.stop, o.key) sprint = o.sprint end
+			break
 		end
 	end
 	if u.cs.state_name == "walking" and (u.busy_until or 0) <= t then
@@ -1074,28 +1324,38 @@ local function move(u, t, dt)
 				end
 			end
 		end
-		FL.put(u.pos, u.pos.x + u.mx, u.pos.y + u.my, 12.5)
+		local sprints = legs(u, t, dt, sprint, v)
+		local x0, y0 = u.pos.x, u.pos.y
+		FL.put(u.pos, x0 + u.mx, y0 + u.my, 12.5)
+		u.mx, u.my = u.pos.x - x0, u.pos.y - y0                   -- a wall in the way: what others see is how far he really got
 		local s = sqrt(u.mx * u.mx + u.my * u.my) / dt
 		u.loc.velocity_current = V3(u.mx / dt, u.my / dt, 0)
 		local sliding = u.slide_until and t < u.slide_until
-		u.mv.method = sliding and "sliding" or sprint and s > v and "sprint" or s > 0.3 and "walking" or "idle"
+		u.mv.method = sliding and "sliding" or sprints and "sprint" or s > 0.3 and "walking" or "idle"
 		u.mv.is_dodging = sliding and true or false                -- a slide counts as dodging in the game
 		local sc = u.ud:write_component("sprint_character_state")
-		local st = u.ud:read_component("stamina")
-		sc.is_sprinting = u.mv.method == "sprint" and st.current_fraction > 0
-		if sc.is_sprinting then
-			Stamina.drain(u, dt * sprint_cost(u), t)
-			if dash or s > 0.1 then u.ud:write_component("first_person").rotation = Quaternion.look(V3(u.mx, u.my, 0)) end
+		local on = u.mv.method == "sprint"                       -- also without stamina: nothing comes back while one runs
+		if on ~= (sc.is_sprinting or false) then
+			Stamina.set_regeneration_paused(u.ud:write_component("stamina"), on)
+			if on then sc.sprint_overtime = 0 Interrupt.ability_and_action(t, u, "started_sprint", nil, true) end
+		end
+		sc.is_sprinting = on
+		if on then
+			if Stamina.drain(u, dt * sprint_cost(u), t) <= 0 then sc.sprint_overtime = sc.sprint_overtime + dt end
+			sc.last_sprint_time = t                             -- some weapons need a moment after it
+			if s > 0.1 then u.ud:write_component("first_person").rotation = Quaternion.look(V3(u.mx, u.my, 0)) end
 		end
 	end
 end
+
+A.legs, A.move = legs, move
 
 ---------------------------------------------------------------- one tick of one player's mind
 function A.think(u, dt, t)
 	if u.gone then return end
 	if not u.duty then A.duties() end
-	if u.downed or u.disabled or (u.busy_until or 0) > t then u.macro = nil if #u.incoming > 12 then u.incoming = {} end u.casting = nil u.in_cover = nil u.reloading = nil return end
-	if u.cs.state_name ~= "walking" then u.ud:write_component("sprint_character_state").is_sprinting = false end
+	if u.downed or u.disabled or (u.busy_until or 0) > t then A.stop_sprint(u) u.macro = nil if #u.incoming > 12 then u.incoming = {} end u.casting = nil u.in_cover = nil u.reloading = nil return end
+	if u.cs.state_name ~= "walking" then A.stop_sprint(u) end
 	if u.cs.state_name == "stunned" then u.seq_i, u.pre_i = 1, 1 end
 	if floor(t * 20 + 0.5) % 2 == u.index % 2 then look(u, t) end
 	react(u, t)
@@ -1109,8 +1369,11 @@ function A.think(u, dt, t)
 	else
 		abilities(u, t)
 		if not u.casting then
+			-- a throw broken off by a blow: the grenade goes back into the bag
+			if u.slot ~= "slot_primary" and u.slot ~= "slot_secondary" then P.wield(u, u.main_slot or "slot_primary", t) u.input.q.weapon_action, u.row, u.seq_i, u.pre_i = nil, nil, 1, 1 end
 			if t >= u.think_at or not (u.target and HEALTH_ALIVE[u.target]) then u.think_at = t + 0.2 + 0.15 * random() if t >= (u.look_until or 0) then decide(u, t) end end
-			if not u.blocking and not (u.cover_until and t < u.cover_from) then press_attack(u, t) end
+			if u.wish == "blast" or u.wish == "fire" or u.wish == "off the boss" and u.boss and u.boss_d < 5 and u.boss.target == u or u.wish == "cover" and not u.in_cover then B.hands_off(u)      -- first away from here: no blow, no shot, no aiming would let him run
+			elseif not u.blocking and not (u.cover_until and t < u.cover_from) then press_attack(u, t) end
 		end
 	end
 	if u.target and u.target.minion and danger(u.target) >= 4 and not u.target.tagged and random() < u.co.focus * 0.1 then u.target.tagged = t end

@@ -43,13 +43,13 @@ local function kind_of(b)
 	return k
 end
 function M.attack_result(_, profile, target, attacker, _, _, weak, damage, result, attack_type, _, crit)
-	if not target or not target.minion or not attacker then return end
-	local u = attacker.player and attacker.player.player_unit
-	if not u or not u.stat then return end
+	if not target or not target.minion then return end
 	local now = target.health and HEALTH_ALIVE[target] and target.health:current_health() or 0
 	local before = target.hp_seen or target.health:max_health()
 	local lost = max(0, before - now)
-	target.hp_seen = now
+	target.hp_seen = now                                     -- also when nobody of ours did it: the next one to strike would get the credit
+	local u = attacker and attacker.player and attacker.player.player_unit
+	if not u or not u.stat then return end
 	local s = u.stat
 	s.damage = s.damage + lost
 	local k = attack_type == "melee" and "melee_damage" or attack_type == "ranged" and "ranged_damage" or "other_damage"
@@ -59,6 +59,12 @@ function M.attack_result(_, profile, target, attacker, _, _, weak, damage, resul
 	if attack_type == "melee" then s.melee_hits = (s.melee_hits or 0) + 1 if weak then s.melee_weak = (s.melee_weak or 0) + 1 end elseif attack_type == "ranged" then s.ranged_hits = (s.ranged_hits or 0) + 1 if weak then s.ranged_weak = (s.ranged_weak or 0) + 1 end end
 	if result == "died" and not target.credited then
 		target.credited = true
+		if target.breed.tags.horde then                          -- how hordes end: did it ever get within 3 m, and how far off did it die?
+			local d = 99
+			for i = 1, #W.players do local p = W.players[i] if not p.gone then d = min(d, E.dist(p, target)) end end
+			E.count("horde killed") E.count("horde killed, metres", d)
+			if target.reached or d < 3 then E.count("horde got within 3 m") end
+		end
 		s.kills = s.kills + 1
 		local c = kind_of(target.breed)
 		s[c] = s[c] + 1
@@ -373,15 +379,26 @@ end
 local function able(p) return not (p.gone or p.downed or p.disabled) and (p.busy_until or 0) <= W.t end
 local HELD = { pounced = true, mutant_charged = true, grabbed = true, consumed = true }
 local function drop_help(u) u.helping, u.goal, u.rescue_target, u.reach_goal = nil, nil, nil, nil if u.using and u.using.who then u.using = nil end end
+local PROCS = require("scripts/settings/buff/buff_settings").proc_events
+local HELPED = { revive = PROCS.on_revive, net = PROCS.on_remove_net, rescue = PROCS.on_rescue }
 local function finish(u, t)
 	local g = u.using
 	local p = g.who
+	local on = HELPED[g.kind]                                   -- talents that answer to having helped somebody (AssistBaseInteraction._handle_buffs)
+	local pt = on and u.buffs:request_proc_event_param_table()
+	if pt then pt.unit, pt.target_unit = u, p u.buffs:add_proc_event(on, pt) end
 	if g.kind == "revive" then PL.get_up(p, t) u.stat.revives = u.stat.revives + 1
 	elseif g.kind == "net" then PL.release(p, p.disabler, "freed") u.stat.frees = u.stat.frees + 1
 	elseif g.kind == "rescue" then PL.rescue(p, u, t) p.trouble_t = nil u.stat.rescues = u.stat.rescues + 1
 	elseif g.kind == "heal" then u.health:_set_permanent_damage(0) u.health:_set_damage(0) u.stat.stations = (u.stat.stations or 0) + 1 end
 	u.using = nil
 	drop_help(u)
+end
+-- whoever goes away from the one he is helping lets go of him: the game looks again all the time (InteractorExtension._check_valid_ongoing_interaction)
+local Reach = require("scripts/settings/interaction/interaction_settings")
+local function reaches(u, p)
+	local o = u.breed.name == "ogryn"
+	return E.dist(u, p) <= ((o and Reach.ogryn_detection_radius or Reach.detection_radius) + (o and Reach.ogryn_sphere_offset or Reach.sphere_offset)) * Reach.ongoing_interaction_leeway and (not FL.on or FL.sight(u.pos.x, u.pos.y, p.pos.x, p.pos.y))
 end
 local function around(p)                                      -- enemies about somebody who needs help
 	local n = 0
@@ -395,6 +412,7 @@ function M.help(dt, t, calm)
 			local g = u.using
 			if not able(u) or u.cs.state_name == "stunned" then u.using = nil if g.kind == "heal" then g.station.charges = g.station.charges + 1 end
 			elseif g.who and (g.kind == "revive" and not g.who.downed or g.kind == "net" and g.who.disabled ~= "netted" or g.kind == "rescue" and not g.who.hogtied) then u.using = nil drop_help(u)
+			elseif g.who and not reaches(u, g.who) then u.using = nil E.count("let go of a friend")
 			elseif t >= g.ends then finish(u, t) end
 		elseif u.helping then
 			local p = u.helping
@@ -603,7 +621,23 @@ local function captives_left_behind(L)
 	for i = 1, #W.players do local p = W.players[i] if p.hogtied and last - p.pos.x > 30 then p.hogtied = false moved = moved or {} moved[#moved + 1] = p end end
 	for i = 1, moved and #moved or 0 do M.captive(moved[i], L) end
 end
+-- Nobody gets anywhere, nobody dies and no objective is on for three minutes: a fault of the simulator, not a fight. The mission ends there and says who
+-- stood where
+M.HANGS = 180
+local function hanging(t, x)
+	local h = W.hang
+	local kills = 0
+	for i = 1, #W.players do kills = kills + W.players[i].stat.kills end
+	if not h or W.arena or abs(x - h.x) > 3 or kills > h.kills then W.hang = { x = x, kills = kills, t = t } return nil end
+	if t - h.t < M.HANGS then return nil end
+	local o = {}
+	for i = 1, #W.players do local u = W.players[i] o[#o + 1] = string.format("%s (%.0f,%.0f)%s", u.build.archetype, u.pos.x, u.pos.y, u.gone and " dead" or u.downed and " down" or u.disabled and " held" or u.using and " " .. u.using.kind or "") end
+	for i = 1, #W.enemies do local e = W.enemies[i] if #o < 16 and HEALTH_ALIVE[e] and abs(e.pos.x - x) < 45 then o[#o + 1] = string.format("%s%s (%.0f,%.0f)", e.bb.perception.aggro_state == "aggroed" and "" or "asleep ", e.breed.name, e.pos.x, e.pos.y) end end
+	return string.format("%.0f s at %.0f m, threat %.0f: ", t, x, W.threat or 0) .. table.concat(o, ", ")
+end
 function M.run(maxt, probe)
+	W.hang = nil
+	local hang
 	local cfg = W.cfg
 	local dt = 0.05
 	W.dt = dt
@@ -615,6 +649,7 @@ function M.run(maxt, probe)
 	local threat, near = 0, 0
 	local combat_t = 0
 	local coh_sum, coh_n = 0, 0
+	local near_sum, near_n = 0, 0                            -- enemies within 3 m of a player, on average
 	while W.t < maxt do
 		tick = tick + 1
 		W.t = floor((W.t + dt) * 20 + 0.5) / 20
@@ -631,7 +666,11 @@ function M.run(maxt, probe)
 		if t >= coh_at then
 			coh_at = t + 0.25
 			W.coherency:update(EMPTY_TABLE, 0.25, t)
-			for i = 1, #W.players do local u = W.players[i] if not u.gone then coh_sum = coh_sum + u.coherency:num_units_in_coherency() coh_n = coh_n + 1 u.in_fire = T.fire_at(u.pos) if u.in_fire and random() > 0.5 + 0.35 * u.sk.look then u.in_fire = nil end end end
+			for i = 1, #W.players do local u = W.players[i] if not u.gone then coh_sum = coh_sum + u.coherency:num_units_in_coherency() coh_n = coh_n + 1 u.in_fire = T.fire_at(u.pos)
+					-- a step too far into a pool goes unnoticed for a moment; whoever has burned for half a second knows
+					if not u.in_fire then u.burns = nil else u.burns = u.burns or t if t - u.burns < 0.5 and random() > 0.5 + 0.35 * u.sk.look then u.in_fire = nil end end
+					if not (u.downed or u.disabled) then near_n = near_n + 1 for k = 1, u.nnear do local e = u.near[k] if HEALTH_ALIVE[e] and E.dist(u, e) < 3 then near_sum = near_sum + 1 if e.breed.tags.horde then e.reached = true end end end end
+				end end
 		end
 		for i = 1, #W.players do local u = W.players[i] A.think(u, dt, t) end
 		for i = 1, #W.players do PL.frame(W.players[i], dt, t) end
@@ -669,7 +708,7 @@ function M.run(maxt, probe)
 		elseif W.back_to and W.back_to < a.x - 2 and threat < 16 then a.x = a.x - cfg.travel_speed * dt
 		elseif threat < cfg.hold_threat or near == 0 and t - (W.held_since or t) > 15 then      -- a pack nobody can get at is walked up to
 			local lag = 0
-			for i = 1, #W.players do local u = W.players[i] if not u.gone then lag = max(lag, a.x - u.pos.x) end end
+			for i = 1, #W.players do local u = W.players[i] if not u.gone then lag = max(lag, a.x - u.pos.x - (u.behind or 0)) end end
 			if lag < 14 then
 				a.x = min(L, a.x + cfg.travel_speed * dt)
 				if arena and a.x >= arena.x then a.x = arena.x W.start_arena(arena) end
@@ -679,20 +718,21 @@ function M.run(maxt, probe)
 		elseif W.push_to and threat < 60 then a.x = a.x + max(-1.5 * dt, min(1.8 * dt, W.push_to - a.x))      -- only shooters left: the group closes in
 		elseif threat < 28 then                                  -- light resistance is fought through on the move
 			local lag = 0
-			for i = 1, #W.players do local u = W.players[i] if not u.gone then lag = max(lag, a.x - u.pos.x) end end
+			for i = 1, #W.players do local u = W.players[i] if not u.gone then lag = max(lag, a.x - u.pos.x - (u.behind or 0)) end end
 			if lag < 8 and not (arena and a.x + 2 >= arena.x) then a.x = min(L, a.x + cfg.travel_speed * (threat < 12 and 0.7 or 0.35) * dt) end
 		elseif threat > 130 then a.x = max(2, a.x - 0.1 * dt)
 		else                                                     -- a horde in tow does not stop a group for long
 			local lag = 0
-			for i = 1, #W.players do local u = W.players[i] if not u.gone then lag = max(lag, a.x - u.pos.x) end end
+			for i = 1, #W.players do local u = W.players[i] if not u.gone then lag = max(lag, a.x - u.pos.x - (u.behind or 0)) end end
 			if lag < 9 and not (arena and a.x + 2 >= arena.x) then a.x = min(L, a.x + cfg.push_speed * (threat < 55 and 1 or threat < 90 and 0.7 or 0.35) * dt) end
 		end
 		if W.arena and W.update_arena(dt, standing >= 2 and threat < cfg.work_threat) then W.next_arena = W.next_arena + 1 end
 		W.combat_vector_x = min(L, a.x + 25)
 		if a.x >= L - 3 and not W.arena then result = "won" break end
+		if tick % 40 == 0 then hang = hanging(t, a.x) if hang then result = "stuck" break end end
 		if probe and tick % (M.probe_every or 200) == 0 then probe(t, a.x, threat, near) end
 	end
-	W.result = { result = result, time = W.t, x = W.anchor.x, length = L, combat = combat_t, coherency = coh_n > 0 and coh_sum / coh_n or 0 }
+	W.result = { result = result, stuck = hang, time = W.t, x = W.anchor.x, length = L, combat = combat_t, coherency = coh_n > 0 and coh_sum / coh_n or 0, near3 = near_n > 0 and near_sum / near_n or 0 }
 	return result
 end
 function T.fire_at(p)

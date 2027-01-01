@@ -140,12 +140,14 @@ function T.spawn_liquid(position, template, flow, source, max_liquid, _, source_
 	u.fills = max(0.3, sqrt(cells / 3) * 7.2 / ((template.start_pressure or 40) + (template.end_pressure or 10)))
 	if FL.on then u.rank, u.n = FL.pool(position.x, position.y, size) end
 	u.from_player = source and source.player ~= nil
+	u.everybody = template.buff_target_side_relation == nil     -- without a side in its template a pool spares nobody: gunmen's fire burns the horde as well
 	ALIVE[u], POSITION_LOOKUP[u] = true, u.pos
 	T.list[#T.list + 1] = u
 	return u
 end
 -- is this place in it by now?
 function T.in_pool(l, p, t)
+	if l.cleared then for i = 1, #l.cleared do local c = l.cleared[i] if (p.x - c.x) ^ 2 + (p.y - c.y) ^ 2 < c.r2 then return false end end end
 	local share = min(1, ((t - l.born + 0.05) / l.fills) ^ 2)
 	if l.rank then local k = l.rank[FL.cell(p.x, p.y) or -1] return k ~= nil and k <= max(1, share * l.n) end
 	local dx, dy = p.x - l.pos.x, p.y - l.pos.y
@@ -157,7 +159,7 @@ local function liquid_buff(l, e, is_player, t)
 	if type(name) == "table" then name = name.default or name[1] end
 	if not name then return end
 	local be = ScriptUnit.has_extension(e, "buff_system")
-	if be and be:is_valid_target(name) then
+	if be and be:is_valid_target(name) and not (tpl.forbidden_keyword and be:has_keyword(tpl.forbidden_keyword)) then
 		local _, id = be:add_externally_controlled_buff(name, t, "owner_unit", l.source, "source_item", l.item)
 		return id
 	end
@@ -180,7 +182,8 @@ local function step_liquid(l, dt, t)
 			if leave and HEALTH_ALIVE[e] then ScriptUnit.extension(e, "buff_system"):add_internally_controlled_buff(leave, t, "owner_unit", l.source) end
 		end
 	end
-	if l.from_player then for i = 1, #W.enemies do visit(W.enemies[i], false) end else for i = 1, #W.players do visit(W.players[i], true) end end
+	if l.from_player or l.everybody then for i = 1, #W.enemies do local e = W.enemies[i] if l.inside[e] or not e.companion and abs(e.pos.x - l.pos.x) < 25 then visit(e, false) end end end
+	if not l.from_player or l.everybody then for i = 1, #W.players do visit(W.players[i], true) end end
 end
 
 ---------------------------------------------------------------- hooks into the game's spawner of networked units
@@ -225,9 +228,16 @@ function T.reset()
 	local WS = require("scripts/extension_systems/weapon/weapon_system")
 	W.weapon_system = WS:new({ name = "weapon_system" })
 	W.systems.weapon_system = W.weapon_system
-	W.systems.liquid_area_system = P.inert("liquid_area_system", { externally_clear_liquid = function (_, pos, r)
+	-- an explosion that clears pools takes out what lies within its reach, of the kinds it clears, and no more (LiquidAreaExtension.externally_clear_liquid)
+	W.systems.liquid_area_system = P.inert("liquid_area_system", { externally_clear_liquid = function (_, pos, r, _, side, _, kinds)
 		local n = 0
-		for i = 1, #T.list do local l = T.list[i] if l.thing == "liquid" and not l.from_player then local dx, dy = l.pos.x - pos.x, l.pos.y - pos.y if dx * dx + dy * dy < (r + l.radius) ^ 2 then l.ends = W.t n = n + 1 end end end
+		for i = 1, #T.list do
+			local l = T.list[i]
+			if side and l.thing == "liquid" and not l.from_player and (not kinds or kinds[l.tpl.liquid_type]) then
+				local dx, dy = l.pos.x - pos.x, l.pos.y - pos.y
+				if dx * dx + dy * dy < (r + l.radius) ^ 2 then l.cleared = l.cleared or {} l.cleared[#l.cleared + 1] = { x = pos.x, y = pos.y, r2 = r * r } n = n + 1 end
+			end
+		end
 		return n
 	end, traverse_logic = function () return nil end, is_position_in_liquid = function (_, p)
 		for i = 1, #T.list do local l = T.list[i] if l.thing == "liquid" and T.in_pool(l, p, W.t) then return true end end

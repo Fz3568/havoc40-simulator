@@ -191,8 +191,31 @@ function SL.pace(e, to, d)                                   -- near its place a
 	if e.walks then if left > g.leave and d > g.leave then e.walks = false end elseif left < g.enter and d < g.enter then e.walks = true end
 	return e.walks and g.walk or g.run
 end
--- Breeds that avoid each other do not walk through one another. The game's steering looks ahead; here those who overlap are pushed apart, no
--- faster than they walk, and whoever stands or strikes is left where he is
+-- GwNavBot steering is native. Approximate it from a snapshot of the intended end points.
+-- Each pair contributes to steering only. No neighbour gets to spend another step.
+function SL.move(e, dx, dy, dt, kind)
+	local p = e.pos
+	local x, y = p.x, p.y
+	FL.put(p, x + dx, y + dy, max(13.5, abs(y)))
+	e.motion = kind
+	e.step_speed = sqrt((p.x - x)^2 + (p.y - y)^2) / dt
+end
+local function separate(a, b)
+	if not (a.stride or b.stride) then return end
+	local dx, dy = b.next_x - a.next_x, b.next_y - a.next_y
+	local r = a.size + b.size
+	local d2 = dx * dx + dy * dy
+	if d2 >= r * r then return end
+	local d = sqrt(d2)
+	if d == 0 then                                      -- same centre: choose the same axis in either order, without drawing a random number
+		local angle = (a.id + b.id) * pi * (sqrt(5) - 1)
+		local sign = a.id < b.id and 1 or -1
+		dx, dy = sign * math.cos(angle), sign * math.sin(angle)
+	else dx, dy = dx / d, dy / d end
+	local s = (r - d) * (a.stride and b.stride and 0.5 or 1)
+	if a.stride then a.avoid_x, a.avoid_y = a.avoid_x - dx * s, a.avoid_y - dy * s end
+	if b.stride then b.avoid_x, b.avoid_y = b.avoid_x + dx * s, b.avoid_y + dy * s end
+end
 local cells, used = {}, {}
 function SL.apart(dt)
 	for i = 1, #used do local c = cells[used[i]] for j = #c, 1, -1 do c[j] = nil end used[i] = nil end
@@ -200,7 +223,8 @@ function SL.apart(dt)
 	for i = 1, #E1 do
 		local e = E1[i]
 		if HEALTH_ALIVE[e] and e.breed.use_avoidance and e.slotted then
-			local k = floor(e.pos.x / 1.5)
+			e.next_x, e.next_y = e.pos.x + (e.walk_x or 0), e.pos.y + (e.walk_y or 0)
+			local k = floor(e.next_x / 2.4)                  -- largest diameter in E
 			local c = cells[k]
 			if not c then c = {} cells[k] = c end
 			if #c == 0 then used[#used + 1] = k end
@@ -215,25 +239,23 @@ function SL.apart(dt)
 			for side = 0, 1 do
 				local o = cells[k + side]
 				if o then
-					for j = side == 0 and i + 1 or 1, #o do
-						local b = o[j]
-						local dx, dy = b.pos.x - a.pos.x, b.pos.y - a.pos.y
-						local r = a.size + b.size
-						local d2 = dx * dx + dy * dy
-						if d2 < r * r then
-							local ma, mb = (a.speed_now or 0) > 0.1 and not a.attack, (b.speed_now or 0) > 0.1 and not b.attack
-							if ma or mb then
-								local d = sqrt(d2)
-								if d < 1e-3 then dx, dy, d = random() - 0.5, random() - 0.5, 0.5 end
-								local s = min((r - d) * 0.5, 2 * dt)
-								local x, y = dx / d * s, dy / d * s
-								if ma then FL.put(a.pos, a.pos.x - x, a.pos.y - y, 13.5) end
-								if mb then FL.put(b.pos, b.pos.x + x, b.pos.y + y, 13.5) end
-							end
-						end
-					end
+					for j = side == 0 and i + 1 or 1, #o do separate(a, o[j]) end
 				end
 			end
 		end
+	end
+	for i = 1, #E1 do
+		local e = E1[i]
+		if e.stride then
+			if HEALTH_ALIVE[e] then
+				local x, y = e.walk_x + e.avoid_x, e.walk_y + e.avoid_y
+				local len = sqrt(x * x + y * y)
+				if len > e.stride then x, y = x * e.stride / len, y * e.stride / len end
+				e.avoid_x, e.avoid_y = x - e.walk_x, y - e.walk_y   -- steering within this step, before walls
+				SL.move(e, x, y, dt, "walk")
+			end
+			e.stride, e.walk_x, e.walk_y = nil, nil, nil
+		end
+		e.speed_now, e.step_speed = e.step_speed or 0, nil
 	end
 end

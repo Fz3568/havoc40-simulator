@@ -19,14 +19,16 @@ def load(ref):
 def jobs(B, n, seed=1, skill=0., team_skill=0., coordination=0., me=None, others=None, mates=None, faction=None, mutators=None, maxt=3600., cfg=None, maps=None):
     """n missions for every build; mission k is the same for all of them. A build may bring its own "cfg" on top of the common one.
     me, others: {handling, awareness, listening} of the seat under test and of the three team-mates, instead of the two skills and coordination"""
-    r = random.Random(seed); T = calib.teams(); O = calib.orders(); out = []
+    r = random.Random(seed); T = calib.lineup(); O = calib.orders(); out = []
     for k in range(n):
         m = r.choice(T); mission = r.choice(maps or missions.played()); order = havoc.order(mission, faction or r.choice(havoc.FACTIONS), tuple(mutators) if mutators else r.choice(O))
-        pool = [dict(b) for b in mates] if mates else [builds.from_community(p) for p in r.sample(m['players'], 4)]
+        # the same three team-mates in the same seats for every build: picked once, before looking at the builds, or the builds would be tested in different teams
+        pool = [dict(b) for b in mates][:3] if mates else [builds.from_community(p) for p in r.sample(m['players'], 4)]
+        if not mates: tested = {b['archetype'] for b in B} - {'psyker', 'veteran', 'dauntless', 'ogryn'}; pool = sorted(pool, key=lambda x: x['archetype'] in tested)[:3]      # a class that seldom comes twice: nobody else of it, for none of the builds
         for b in pool: b.update(others or dict(skill=team_skill))
         for i, b in enumerate(B):
-            mine = dict(b, **(me or dict(skill=skill))); own = mine.pop('cfg', None); same = [x for x in pool if x['archetype'] != mine['archetype'] or x['archetype'] in ('psyker', 'veteran', 'dauntless', 'ogryn')]
-            out.append(dict(team=[mine] + (same + pool)[:3], order=order, seed=5000 + seed * 1000 + k, coordination=coordination, maxt=maxt, cfg=dict(cfg or {}, **own) if own else cfg, tag=dict(config=i, k=k, match=-1)))
+            mine = dict(b, **(me or dict(skill=skill))); own = mine.pop('cfg', None)
+            out.append(dict(team=[mine] + [dict(x) for x in pool], order=order, seed=5000 + seed * 1000 + k, coordination=coordination, maxt=maxt, cfg=dict(cfg or {}, **own) if own else cfg, tag=dict(config=i, k=k, match=-1)))
     return out
 def row(r):
     p, mi = r['players'][0], max(.5, r['time'] / 60); S = lambda k: sum(q.get(k, 0) for q in r['players'])

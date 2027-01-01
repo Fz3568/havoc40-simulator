@@ -246,6 +246,7 @@ function PL.dodge(u, dx, dy)                                 -- dx, dy: world di
 	table.clear(params)
 	params.dodge_direction = V3(dx * rx + dy * ry, dx * fx + dy * fy, 0)
 	PL.enter(u, "dodging", params, W.dt, t)
+	u.dodge_from = t
 	u.stat.dodges = u.stat.dodges + 1
 	return true
 end
